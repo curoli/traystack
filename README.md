@@ -1,4 +1,4 @@
-# TrayStack
+# <img src="frontend/public/traystack.svg" width="36" height="36" alt="" /> TrayStack
 
 **Getting started:** The [user guide](docs/user-guide.md) explains startup,
 components, uploads, file processing, contains/absence searches, passage review,
