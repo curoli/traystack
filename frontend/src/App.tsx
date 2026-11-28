@@ -173,7 +173,7 @@ export default function App() {
     <>
       <header className="topbar">
         <a className="brand" href="/" aria-label="TrayStack home">
-          <span className="brand-mark">T</span>TrayStack
+          TrayStack
         </a>
         <span className="environment">Local demo</span>
         <a className="api-link" href="/docs" target="_blank" rel="noreferrer">
@@ -183,7 +183,10 @@ export default function App() {
       <main>
         <div className="intro">
           <p className="eyebrow">CONTRACT LIBRARY</p>
-          <h1>Store and search documents.</h1>
+          <h1 className="intro-heading">
+            <img src="/traystack.svg" alt="" width={56} height={56} />
+            <span>Store and search documents.</span>
+          </h1>
           <p className="lead">
             Find matching passages and review your contracts.
           </p>

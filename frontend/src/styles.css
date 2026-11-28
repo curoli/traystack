@@ -55,15 +55,13 @@ button:disabled {
   font-weight: 750;
   letter-spacing: -0.8px;
 }
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 36px;
-  border-radius: 8px;
-  background: #174b43;
-  color: #fff;
-  font-size: 24px;
+.intro-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.intro-heading img {
+  flex-shrink: 0;
 }
 .environment {
   font-size: 12px;
