@@ -127,7 +127,7 @@ engine versions are recorded per run.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -r backend/requirements-dev.lock
+.venv/bin/pip install -r backend/requirements-dev.txt
 .venv/bin/pip install --no-deps -e backend
 npm ci --prefix frontend
 

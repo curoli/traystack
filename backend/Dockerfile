@@ -3,8 +3,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu && rm -rf /var/lib/apt/lists/*
 ENV OMP_THREAD_LIMIT=1
 WORKDIR /app
-COPY requirements.lock ./
-RUN pip install -r requirements.lock
+COPY requirements.txt ./
+RUN pip install -r requirements.txt
 COPY pyproject.toml alembic.ini ./
 COPY traystack ./traystack
 COPY alembic ./alembic

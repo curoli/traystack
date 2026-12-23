@@ -1,8 +1,8 @@
 # TrayStack technology stack
 
 This inventory describes the implemented app, not a proposed stack. Versions come
-from [Python runtime dependencies](backend/requirements.lock),
-[Python development dependencies](backend/requirements-dev.lock),
+from [Python runtime dependencies](backend/requirements.txt),
+[Python development dependencies](backend/requirements-dev.txt),
 [npm's lockfile](frontend/package-lock.json), [Compose](compose.yaml), and the
 [backend](backend/Dockerfile) / [frontend](frontend/Dockerfile) Dockerfiles.
 Container and host versions below were observed on 1 November 2026. They are not
