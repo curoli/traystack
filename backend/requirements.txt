@@ -80,7 +80,7 @@ packaging==26.3
     #   onnxruntime
     #   pytesseract
     #   swagger-ui-py
-pillow==12.3.0
+pillow==13.0.0
     # via
     #   pytesseract
     #   rapidocr

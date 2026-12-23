@@ -16,7 +16,7 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "python-multipart>=0.0.20,<1",
   "pymupdf>=1.25,<2",
-  "pillow>=11,<13",
+  "pillow>=11,<14",
   "pytesseract>=0.3.13,<1",
   "rapidocr==3.10.0",
   "swagger-ui-py>=25.7.1,<26",
