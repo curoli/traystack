@@ -35,7 +35,11 @@ if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", p):
     raise SystemExit("Unexpected Compose project name")
 v = c["volumes"]
 s = c["services"]
+def check_no_shadow(service):
+    if any(s[service].get(key) for key in ("tmpfs", "volumes_from", "configs", "secrets", "devices")):
+        raise SystemExit("Unsupported additional storage override: " + service)
 def check_mount(service, key, dest):
+    check_no_shadow(service)
     mounts = s[service].get("volumes", [])
     matches = [m for m in mounts if m.get("target") == dest]
     if len(matches) != 1 or matches[0].get("type") != "volume" or matches[0].get("source") != key:
@@ -51,6 +55,8 @@ if pg.get("image") != "postgres:18":
     raise SystemExit("Unexpected PostgreSQL image")
 if pg.get("environment", {}).get("PGDATA") not in (None, "/var/lib/postgresql/18/docker"):
     raise SystemExit("Unexpected PGDATA override")
+if any(pg.get("environment", {}).get(key) for key in ("POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_WALDIR")):
+    raise SystemExit("Unexpected PostgreSQL initialization/storage override")
 if pg.get("entrypoint") is not None or pg.get("command") is not None:
     raise SystemExit("Unexpected PostgreSQL startup command override")
 check_mount("postgres", "postgres18_data", "/var/lib/postgresql")
@@ -68,6 +74,7 @@ user, password, database = (db.get(k) for k in ("POSTGRES_USER", "POSTGRES_PASSW
 expected = "postgresql+psycopg://" + user + ":" + password + "@postgres:5432/" + database
 for role in ("api", "worker", "migrate"):
     svc = s[role]
+    check_no_shadow(role)
     env = svc.get("environment", {})
     if env.get("DATABASE_URL") != expected or env.get("STORAGE_PATH") != "/data/blobs":
         raise SystemExit("Unexpected application database or storage destination: " + role)
@@ -133,12 +140,15 @@ if [ "$mode" = full ]; then
   elif exists "$target_blob_volume"; then
     die 'Existing target blob volume has no matching target database volume.'
   fi
-  if exists "$target_blob_volume"; then
-    blob_state=$(probe "$target_blob_volume" nonempty) || die 'Could not inspect target blob volume.'
-    if [ "$blob_state" = populated ]; then
-      db_state=$(probe "$target_db_volume" version18) || die 'Could not inspect target database volume.'
-      [ "$db_state" = ready ] || die 'Populated target blob volume requires an initialized PG18 database.'
-    fi
+fi
+# Never initialize a database beside already-populated target blobs, even when
+# starting only postgres. This would create an apparently valid but mismatched
+# pair on the next full startup.
+if exists "$target_blob_volume"; then
+  blob_state=$(probe "$target_blob_volume" nonempty) || die 'Could not inspect target blob volume.'
+  if [ "$blob_state" = populated ]; then
+    db_state=$(probe "$target_db_volume" version18) || die 'Could not inspect target database volume.'
+    [ "$db_state" = ready ] || die 'Populated target blob volume requires an initialized PG18 database.'
   fi
 fi
 legacy_db=$(probe "${project}_postgres_data" nonempty) || die 'Could not safely inspect legacy database volume.'
