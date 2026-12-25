@@ -1,15 +1,31 @@
 name: traystack
 services:
+  pg18-preflight:
+    image: postgres:18
+    network_mode: none
+    read_only: true
+    environment:
+      PG18_PREFLIGHT_OK: ${PG18_PREFLIGHT_OK:-0}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ "$${PG18_PREFLIGHT_OK}" != 1 ]; then
+          printf '%s\n' 'Start via ./scripts/compose-up-pg18.sh; legacy data must be migrated explicitly.' >&2
+          exit 1
+        fi
   postgres:
-    image: postgres:17
+    image: postgres:18
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-traystack}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-traystack_local}
       POSTGRES_DB: ${POSTGRES_DB:-traystack}
+    depends_on:
+      pg18-preflight:
+        condition: service_completed_successfully
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres18_data:/var/lib/postgresql
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 3s
       timeout: 3s
       retries: 20
@@ -28,6 +44,17 @@ services:
       PROCESSING_MAX_PAGES: ${PROCESSING_MAX_PAGES:-100}
     command: [alembic, upgrade, head]
     depends_on:
+      storage-preflight:
+        condition: service_completed_successfully
+  storage-preflight:
+    build: ./backend
+    image: traystack-backend:local
+    environment: *backend-environment
+    command: [python, -m, traystack.check_blob_store]
+    read_only: true
+    volumes:
+      - blob_storage_pg18:/data/blobs:ro
+    depends_on:
       postgres:
         condition: service_healthy
   api:
@@ -37,7 +64,7 @@ services:
     ports:
       - '127.0.0.1:${API_PORT:-8000}:8000'
     volumes:
-      - blob_storage:/data/blobs
+      - blob_storage_pg18:/data/blobs
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -51,7 +78,7 @@ services:
     environment: *backend-environment
     command: [python, -m, traystack.worker]
     volumes:
-      - blob_storage:/data/blobs
+      - blob_storage_pg18:/data/blobs
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -64,5 +91,5 @@ services:
       api:
         condition: service_healthy
 volumes:
-  postgres_data:
-  blob_storage:
+  postgres18_data:
+  blob_storage_pg18:

@@ -7,7 +7,7 @@ project name and ports isolate demo data. A new project creates new volumes.
 Build needs registry access; the running app needs no external services.
 
 ```sh
-WEB_PORT=18080 API_PORT=18000 docker compose -p traystack-m4-review up -d --build --wait
+COMPOSE_PROJECT_NAME=traystack-m4-review WEB_PORT=18080 API_PORT=18000 ./scripts/compose-up-pg18.sh -d --build --wait
 python3 scripts/demo_smoke.py --base-url http://localhost:18080
 ```
 
@@ -45,7 +45,7 @@ require review.
 
 ## Repeatable walkthrough
 
-1. Start `docker compose up --build`; migrations must succeed and API, PostgreSQL,
+1. Start `./scripts/compose-up-pg18.sh --build`; migrations must succeed and API, PostgreSQL,
    web and the separate worker run. Open <http://localhost:8080>. Existing data remains.
 2. Upload `examples/synthetic-contracts/A-confidentiality.pdf` with a title.
    Inspect document, revision 1 and unchanged original.

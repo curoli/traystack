@@ -118,7 +118,7 @@ queries use a text column because casefolding can expand a valid 500-character
 input. Stored source text is not duplicated; its fingerprint and provenance bind
 the decision to the selected span.
 
-`docker compose up --build` applies the additive migration before starting the API.
+`./scripts/compose-up-pg18.sh --build` applies the additive migration before starting the API.
 No new service, external call or dependency is needed. The table stores the latest
 decision, version and creation/update timestamps, not a complete event history or
 reviewer audit trail. Historical rows for replaced processing runs remain in the

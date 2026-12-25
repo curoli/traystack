@@ -1,0 +1,19 @@
+# Explicit disposable PG18 integration fixture. Never points at the application DB.
+# Run this file separately, not as an override.
+name: traystack-tests-pg18
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: traystack
+      POSTGRES_PASSWORD: traystack_test
+      POSTGRES_DB: traystack_test
+    ports:
+      - '127.0.0.1:55439:5432'
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U traystack -d traystack_test]
+      interval: 2s
+      timeout: 3s
+      retries: 20

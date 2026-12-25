@@ -55,22 +55,28 @@ option and automatic advancement after successful decisions.
 
 ## Start
 
-Requires Docker with Compose v2+ and access to the Docker daemon. The first build
+Requires Docker with Compose v2+ and access to the Docker daemon, plus Python 3
+for the guarded startup helper. The first build
 downloads images, dependencies and the pinned local model/tokenizer (about 135 MB).
 The running app needs no cloud services, API keys or external network calls;
 API documentation assets are also served locally.
 
 ```sh
-docker compose up --build
+./scripts/compose-up-pg18.sh --build
 ```
 
 - Interface: <http://localhost:8080>
 - API documentation: <http://localhost:8080/docs> or <http://localhost:8000/docs>
 - Readiness: <http://localhost:8000/api/health>
 
-PostgreSQL, migrations, API, worker and web server start in dependency order.
+PostgreSQL, read-only database/blob alignment check, migrations, API, worker and web server start in dependency order.
 The migration job normally exits with code 0. Data/originals live in named Docker
 volumes; `docker compose down` stops the stack and retains volumes.
+The default is PostgreSQL 18 with new database and blob volumes. Existing
+PG17 installations are not silently started against empty data: the startup
+helper refuses if legacy database or blob data exists, until a verified
+migration has been explicitly confirmed. See the [upgrade runbook](docs/postgres18-upgrade.md).
+Use the helper rather than direct `docker compose up`.
 
 Defaults work without `.env`. Copy `.env.example` to `.env` for customization,
 including `WEB_PORT`, `API_PORT` and `UPLOAD_MAX_BYTES`. Nginx separately limits the
