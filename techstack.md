@@ -5,8 +5,9 @@ from [Python runtime dependencies](backend/requirements.txt),
 [Python development dependencies](backend/requirements-dev.txt),
 [npm's lockfile](frontend/package-lock.json), [Compose](compose.yaml), and the
 [backend](backend/Dockerfile) / [frontend](frontend/Dockerfile) Dockerfiles.
-Container and host versions below were observed on 1 November 2026. They are not
-claims about the latest upstream release.
+Container and host versions marked as observed below date from 1 November 2026.
+The named container tracks reflect the Dockerfiles and Compose configuration.
+These are not claims about the latest upstream release.
 
 The advantages column explains why a choice fits this project. These are
 engineering judgments, not universal performance rankings. Each technology name
@@ -16,13 +17,13 @@ links to its official documentation or upstream project.
 
 | Technology | Type | Version used | Role and advantage compared with alternatives |
 | --- | --- | --- | --- |
-| [Python](https://docs.python.org/3.13/) | Language / interpreter binary | Docker: 3.13 (`3.13.18` observed); package requires ≥3.12 | API, processing worker, matching and evaluation share one language and its PDF/OCR/ML libraries. This avoids a separate inference service and cross-language pipeline for this app. |
+| [Python](https://docs.python.org/3.14/) | Language / interpreter binary | Docker: 3.14; package requires ≥3.12 | API, processing worker, matching and evaluation share one language and its PDF/OCR/ML libraries. This avoids a separate inference service and cross-language pipeline for this app. |
 | [PostgreSQL](https://www.postgresql.org/docs/17/index.html) | Database server binary / container | `postgres:17` (`17.9` observed) | Documents, jobs, provenance, decisions and saved snapshots share transactional storage. Row locking, repeatable-read snapshots and JSONB suit concurrent workers and reproducible search better than an embedded SQLite deployment. A separate document database would split transactional state. |
 | [Docker Engine](https://docs.docker.com/engine/) | Container runtime / host binary | `29.9.2` observed; no exact version pinned by repo | Packages Python, OCR binaries and web serving consistently rather than requiring each developer to install them manually. Adds container build/storage overhead. |
 | [Docker Compose](https://docs.docker.com/compose/) | Host CLI / service orchestration | `5.6.1` observed; repo uses the Compose specification | Starts database, migrations, API, worker and frontend with dependency checks and volumes. Less operational setup than Kubernetes for a local, single-host demo. It is not a multi-host scheduler. |
 | [NGINX unprivileged image](https://github.com/nginx/docker-nginx-unprivileged) | Web-server binary / container | `nginxinc/nginx-unprivileged:stable-alpine` (`NGINX 1.30.6` observed) | Serves compiled static assets and proxies `/api` from one origin without running Node in production. The unprivileged image runs without a root web-server process. |
 | [Node.js](https://nodejs.org/docs/latest-v22.x/api/) | JavaScript runtime binary, build only | `22-bookworm-slim` image tag | Runs npm, TypeScript, Vite and browser tooling. The production frontend needs only its static output, avoiding a persistent Node server for a client-side app. |
-| [Local filesystem + SHA-256](https://docs.python.org/3.13/library/hashlib.html) | Storage design / Python standard library | Python 3.13 implementation | Immutable original/derived blobs live in a Docker volume with checksums and database provenance. Simpler local setup than S3; multi-host operation would require shared/object storage and additional operational work. |
+| [Local filesystem + SHA-256](https://docs.python.org/3.14/library/hashlib.html) | Storage design / Python standard library | Python standard library implementation | Immutable original/derived blobs live in a Docker volume with checksums and database provenance. Simpler local setup than S3; multi-host operation would require shared/object storage and additional operational work. |
 
 ## API, data and document processing
 
@@ -83,7 +84,7 @@ The lockfiles specify resolved application dependencies; `package.json` and
 Python lockfile to reproduce those versions. This table intentionally omits most
 transitive packages; the lockfiles are the complete inventories.
 
-Container tags are floating within their named tracks: Python 3.13, Node 22,
+Container tags are floating within their named tracks: Python 3.14, Node 22,
 PostgreSQL 17 and NGINX stable. Debian OCR packages and host Docker tools are not
 patch-pinned either. A later rebuild may produce different observed binary
 versions. For a fully reproducible release, also record/pin image digests and OS
