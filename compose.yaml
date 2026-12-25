@@ -1,7 +1,7 @@
 name: traystack
 services:
   pg18-preflight:
-    image: postgres:18
+    image: postgres:19
     network_mode: none
     read_only: true
     environment:
@@ -14,7 +14,7 @@ services:
           exit 1
         fi
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-traystack}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-traystack_local}
