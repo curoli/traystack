@@ -1,0 +1,34 @@
+# Explicit synthetic-only override. Requires Docker Compose 2.24.4+.
+# Supply -f compose.yaml -f compose.pg18-rehearsal.yaml, never use on live data.
+name: traystack-pg18-rehearsal
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: traystack
+      POSTGRES_PASSWORD: traystack_rehearsal
+      POSTGRES_DB: traystack_rehearsal
+    volumes: !override
+      - postgres18_rehearsal_data:/var/lib/postgresql
+  migrate:
+    image: traystack-backend:pg18-rehearsal
+    environment: &rehearsal-database
+      DATABASE_URL: postgresql+psycopg://traystack:traystack_rehearsal@postgres:5432/traystack_rehearsal
+  api:
+    image: traystack-backend:pg18-rehearsal
+    environment: *rehearsal-database
+    ports: !override
+      - '127.0.0.1:18080:8000'
+    volumes: !override
+      - blob_rehearsal_storage:/data/blobs
+  worker:
+    image: traystack-backend:pg18-rehearsal
+    environment: *rehearsal-database
+    volumes: !override
+      - blob_rehearsal_storage:/data/blobs
+  frontend:
+    ports: !override
+      - '127.0.0.1:18081:8080'
+volumes:
+  postgres18_rehearsal_data:
+  blob_rehearsal_storage:
