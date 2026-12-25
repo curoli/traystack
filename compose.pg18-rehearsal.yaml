@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: traystack_rehearsal
       POSTGRES_DB: traystack_rehearsal
     volumes: !override
-      - postgres18_rehearsal_data:/var/lib/postgresql
+      - postgres18_data:/var/lib/postgresql
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U traystack -d traystack_rehearsal']
   migrate:
@@ -22,15 +22,15 @@ services:
     ports: !override
       - '127.0.0.1:18080:8000'
     volumes: !override
-      - blob_rehearsal_storage:/data/blobs
+      - blob_storage_pg18:/data/blobs
   worker:
     image: traystack-backend:pg18-rehearsal
     environment: *rehearsal-database
     volumes: !override
-      - blob_rehearsal_storage:/data/blobs
+      - blob_storage_pg18:/data/blobs
   frontend:
     ports: !override
       - '127.0.0.1:18081:8080'
 volumes:
-  postgres18_rehearsal_data:
-  blob_rehearsal_storage:
+  postgres18_data:
+  blob_storage_pg18:

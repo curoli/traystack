@@ -1,4 +1,4 @@
-# PostgreSQL 17 → 18 upgrade runbook (proposal)
+# PostgreSQL 17 → 18 upgrade runbook
 
 This is a planning/rehearsal aid for TrayStack's implemented local Compose
 deployment, not authorization to migrate actual data or deploy the proposed
@@ -7,7 +7,7 @@ Keep the application and schema revision constant to isolate the database change
 
 ## Volumes, deployment identity and scope
 
-The source `compose.yaml` uses project `traystack` and keeps PostgreSQL under
+The previous `compose.yaml` used project `traystack` and kept PostgreSQL under
 `postgres_data:/var/lib/postgresql/data`, and document data under
 `blob_storage:/data/blobs`. Confirm actual project, overrides, named volumes
 (including external volumes), image digest, DB name/role, data directory and
@@ -15,16 +15,42 @@ PostgreSQL version by inspection. Never assume a volume's name identifies it.
 Check for extensions, extra roles/databases, tablespaces, encoding/collations,
 free space, backup policy, and actual storage backend.
 
-PG18's official Docker image uses `/var/lib/postgresql/18/docker`; mount a
-**new explicitly named volume** such as `postgres18_data` at
-`/var/lib/postgresql`. Use a separate Compose project and a separate blob volume
-to rehearse; ensure resolved names really differ from source volumes. Keep both
-original PG17 and original blob volumes untouched. Never attach physical PG17
-files to PG18; never run `compose down -v` against a data-bearing project.
+PG18's official Docker image uses `/var/lib/postgresql/18/docker`. The default
+Compose file now uses `postgres18_data:/var/lib/postgresql` and the separate
+`blob_storage_pg18:/data/blobs`. The legacy `<project>_postgres_data` and
+`<project>_blob_storage` are never managed by the current Compose file and never
+mounted by PG18 or the app. Preserve the old pair. Never attach physical PG17
+files to PG18, and never run `compose down -v` against a data-bearing project
+(it removes the current managed database/blob volumes).
 
-The isolated `compose.test.yaml` also needs a new tmpfs mount from
-`/var/lib/postgresql/data` to `/var/lib/postgresql` for PG18. Verify the
-disposable fixture is recreated and does not resolve an application volume.
+For normal startup use `./scripts/compose-up-pg18.sh --build`. The helper
+resolves the Compose project and exact target mounts, checks legacy DB/blob
+volumes using networkless read-only utility mounts, and refuses to start if
+either legacy volume contains files. A Compose dependency rejects accidental
+direct `docker compose up` without the helper. Python 3 and Docker Compose
+are required. Do not set its internal startup marker by hand. Custom project
+names/overrides must be verified against the actual legacy volumes.
+After an explicitly authorized backup/restore and verification, start with
+`PG18_LEGACY_MIGRATION_CONFIRMED=1 ./scripts/compose-up-pg18.sh -d --wait` using
+the exact project containing the restored DB/blob pair. The helper requires an
+already initialized target PG18 directory and, if the legacy blob volume was
+populated, a nonempty new blob volume. The flag is the operator's confirmation
+of the completed verification, not proof of data correctness; do not use it to
+initialize a blank replacement.
+
+Before preparing a real target, preserve the old volumes/config and stop all
+writers. Use an isolated restore project first. To prepare the intended PG18
+volume explicitly, after verifying the exact project/volume names, an operator
+may start **only** the target `postgres` service with the guard dependency
+disabled (`docker compose up -d --wait --no-deps postgres`); this is a migration
+preparation step, not regular startup. Do not start `migrate`, `api`, `worker`
+or `frontend` until the new database and new blob volume have been fully
+restored and verified. Preserve the previous PG17 Compose configuration and
+original paired volumes for rollback.
+
+The isolated `compose.test.yaml` now uses PG18 and the parent tmpfs
+`/var/lib/postgresql`; it remains disposable and never points at application
+volumes. A separate alternate-port fixture exists for parallel synthetic tests.
 
 ## Backup and restore
 
@@ -139,14 +165,14 @@ or review decisions without explicit data-loss approval.
 The additive, opt-in `compose.pg18-rehearsal.yaml` override requires Compose
 2.24.4+; it uses separate named database and blob volumes, fixed synthetic
 credentials, a distinct backend image tag, and loopback web/API ports 18081/18080. Use a clean test checkout,
-an empty synthetic environment file, and the explicit project name. Inspect
+no real `.env` file, and the explicit project name. Inspect
 the resolved service mounts and endpoints before starting:
 
 ```sh
-docker compose --env-file /dev/null -p traystack-pg18-rehearsal \
-  -f compose.yaml -f compose.pg18-rehearsal.yaml config
-docker compose --env-file /dev/null -p traystack-pg18-rehearsal \
-  -f compose.yaml -f compose.pg18-rehearsal.yaml up -d --wait postgres
+export COMPOSE_PROJECT_NAME=traystack-pg18-rehearsal
+export COMPOSE_FILE=compose.yaml:compose.pg18-rehearsal.yaml
+docker compose config
+./scripts/compose-up-pg18.sh -d --wait postgres
 ```
 
 This first command must show PG18's parent mount only, two new rehearsal
@@ -166,17 +192,19 @@ TEST_DATABASE_URL=postgresql+psycopg://traystack:traystack_test@127.0.0.1:55439/
 ```
 
 Do not mix it with the original
-test file. Stop these explicit projects when done. The normal local and
-test Compose files remain PG17 and unchanged.
+test file. Stop these explicit projects when done. Both normal local and
+test Compose files now use PG18; the alternate fixture preserves the separate
+loopback test port. Unset the rehearsal project/file environment before returning
+to your usual checkout.
 
-## Repository follow-up
+## Repository gates
 
-A future candidate PR should correct the image and persistence mount/named
-volume in `compose.yaml`, correct the test tmpfs mount in
-`compose.test.yaml`, and run isolated backend tests and synthetic migration
-rehearsal against PG18. The rehearsal should prove a backup of both stores,
-receiver restore, actual API/worker reads, container recreation, new writes
-and old pair preservation. No production migration is authorized by accepting
+The default application and disposable integration-test Compose services
+use PG18. The guarded startup helper is separately validated with synthetic
+old/new database and blob volumes. Application regression tests and the
+synthetic migration rehearsal cover backup of both stores, receiver restore,
+API/worker reads, container recreation, new writes and old pair preservation.
+No real-data migration or removal of legacy volumes is authorized by accepting
 these repository changes.
 
 References: [official PostgreSQL image](https://hub.docker.com/_/postgres),

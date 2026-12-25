@@ -33,7 +33,7 @@ From the repository directory:
 
 ```sh
 cd /home/oliver/git/traystack
-docker compose up -d --build --wait
+./scripts/compose-up-pg18.sh -d --build --wait
 ```
 
 Adjust the directory on another machine. Open:
@@ -53,7 +53,7 @@ docker compose logs --tail=100 api worker migrate
 
 `migrate` applies database migrations and normally exits with code 0; it does not
 need to remain running. Subsequent starts without code changes normally need only
-`docker compose up -d --wait`.
+`./scripts/compose-up-pg18.sh -d --wait`.
 
 ### Configuration and OCR language
 
@@ -67,7 +67,7 @@ OCR_BACKEND=paddleocr
 PP-OCRv6 small runs locally through RapidOCR/ONNX Runtime and includes English and
 German. Model files are included during the image build. For the previous engine,
 set `OCR_BACKEND=tesseract`; only that engine uses `OCR_LANGUAGES=eng+deu`.
-Run `docker compose up -d --wait` to apply changed container settings. Existing text
+Run `./scripts/compose-up-pg18.sh -d --wait` to apply changed container settings. Existing text
 is not recalculated automatically: use **Reprocess** for affected documents.
 OCR language is independent of the English interface language.
 

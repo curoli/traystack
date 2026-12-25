@@ -83,7 +83,7 @@ actual model, including partial cache regeneration.
 
 ## Offline setup and cache
 
-`docker compose up --build` downloads model weights (about 118 MB) and tokenizer
+`./scripts/compose-up-pg18.sh --build` downloads model weights (about 118 MB) and tokenizer
 (about 17 MB) during the backend **build**, verifies their hashes and includes
 Apache-2.0 license and attribution files. No API key is needed. Search requests
 load local files only; there is no automatic runtime download or cloud fallback.

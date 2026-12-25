@@ -45,7 +45,7 @@ require review.
 
 ## Repeatable walkthrough
 
-1. Start `docker compose up --build`; migrations must succeed and API, PostgreSQL,
+1. Start `./scripts/compose-up-pg18.sh --build`; migrations must succeed and API, PostgreSQL,
    web and the separate worker run. Open <http://localhost:8080>. Existing data remains.
 2. Upload `examples/synthetic-contracts/A-confidentiality.pdf` with a title.
    Inspect document, revision 1 and unchanged original.
