@@ -50,7 +50,7 @@ initialized database without an artifacts table, or an empty existing database,
 is permitted. This checks presence/size, not a cryptographic migration proof;
 the paired backup hashes below remain required.
 After an explicitly authorized backup/restore and verification, start with
-`PG18_LEGACY_MIGRATION_CONFIRMED=1 ./scripts/compose-up-pg18.sh -d --wait` using
+`PG18_LEGACY_MIGRATION_CONFIRMED=1 ./scripts/compose-up-pg18.sh -d --build --wait` using
 the exact project containing the restored DB/blob pair. The helper requires an
 already initialized target PG18 directory and, if the legacy blob volume was
 populated, a nonempty new blob volume. The flag is the operator's confirmation

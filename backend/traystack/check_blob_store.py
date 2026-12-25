@@ -24,11 +24,12 @@ def check_blob_store(database_url: str, root: Path) -> int:
         with engine.connect() as connection:
             connection.exec_driver_sql("SET TRANSACTION READ ONLY")
             # A newly initialized, not-yet-migrated database has no artifacts
-            # table. An existing database may also legitimately be empty.
-            if connection.scalar(text("SELECT to_regclass('public.artifacts')")) is None:
+            # table in the effective application search path. An existing
+            # database may also legitimately be empty.
+            if connection.scalar(text("SELECT to_regclass('artifacts')")) is None:
                 return 0
             rows = connection.execution_options(stream_results=True).execute(
-                text("SELECT DISTINCT storage_key, size_bytes FROM public.artifacts")
+                text("SELECT DISTINCT storage_key, size_bytes FROM artifacts")
             )
             for storage_key, expected_size in rows:
                 try:

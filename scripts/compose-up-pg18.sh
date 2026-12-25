@@ -65,8 +65,11 @@ if len(s["postgres"].get("volumes", [])) != 1:
 legacy_names = {p + "_postgres_data", p + "_blob_storage"}
 if "postgres_data" in v or "blob_storage" in v or any(x.get("name") in legacy_names for x in v.values()):
     raise SystemExit("Legacy volumes must not be managed by the PG18 project")
-if s["postgres"].get("depends_on", {}).get("pg18-preflight", {}).get("condition") != "service_completed_successfully":
-    raise SystemExit("Missing PG18 startup gate")
+def require_dependency(service, name, condition):
+    dependency = s[service].get("depends_on", {}).get(name, {})
+    if dependency.get("condition") != condition or not dependency.get("required", True):
+        raise SystemExit("Missing required startup dependency: " + service + " -> " + name)
+require_dependency("postgres", "pg18-preflight", "service_completed_successfully")
 check_mount("api", "blob_storage_pg18", "/data/blobs")
 check_mount("worker", "blob_storage_pg18", "/data/blobs")
 check_mount("storage-preflight", "blob_storage_pg18", "/data/blobs", readonly=True)
@@ -81,15 +84,12 @@ for role in ("api", "worker", "migrate", "storage-preflight"):
         raise SystemExit("Unexpected application database or storage destination: " + role)
     if len(svc.get("volumes", [])) != (0 if role == "migrate" else 1):
         raise SystemExit("Unexpected additional application mount: " + role)
-if s["storage-preflight"].get("depends_on", {}).get("postgres", {}).get("condition") != "service_healthy":
-    raise SystemExit("Unexpected storage-preflight dependency")
+require_dependency("storage-preflight", "postgres", "service_healthy")
 if s["storage-preflight"].get("command") != ["python", "-m", "traystack.check_blob_store"] or s["storage-preflight"].get("entrypoint") is not None:
     raise SystemExit("Unexpected storage-preflight command")
-if s["migrate"].get("depends_on", {}).get("storage-preflight", {}).get("condition") != "service_completed_successfully":
-    raise SystemExit("Unexpected migration service dependency")
+require_dependency("migrate", "storage-preflight", "service_completed_successfully")
 for role in ("api", "worker"):
-    if s[role].get("depends_on", {}).get("migrate", {}).get("condition") != "service_completed_successfully":
-        raise SystemExit("Unexpected app service dependency: " + role)
+    require_dependency(role, "migrate", "service_completed_successfully")
 print(p)
 ') || die 'Unsupported Compose layout; review custom deployment before startup.'
 unset config
