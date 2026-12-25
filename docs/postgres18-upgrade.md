@@ -39,7 +39,16 @@ unsupported storage, PGDATA, command and app destination overrides. A full app
 startup also refuses an asymmetric target pair (only a database or only a
 blob volume). For a separately prepared database-only target, restore or
 explicitly create the matching new blob target as appropriate to the verified
-recovery set before starting the application.
+recovery set before starting the application. Before Alembic or any application
+writer starts, the read-only storage-preflight service verifies each existing
+artifact key and its recorded file size using the target blob volume; it
+refuses a wholly mismatched replacement (artifact references exist but not
+one matches), even if both named volumes exist. Existing partial missing or
+truncated references produce a generic warning and allow ordinary startup so
+the application's per-artifact recovery workflow remains available. A freshly
+initialized database without an artifacts table, or an empty existing database,
+is permitted. This checks presence/size, not a cryptographic migration proof;
+the paired backup hashes below remain required.
 After an explicitly authorized backup/restore and verification, start with
 `PG18_LEGACY_MIGRATION_CONFIRMED=1 ./scripts/compose-up-pg18.sh -d --wait` using
 the exact project containing the restored DB/blob pair. The helper requires an

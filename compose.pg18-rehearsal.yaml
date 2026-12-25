@@ -16,6 +16,9 @@ services:
     image: traystack-backend:pg18-rehearsal
     environment: &rehearsal-database
       DATABASE_URL: postgresql+psycopg://traystack:traystack_rehearsal@postgres:5432/traystack_rehearsal
+  storage-preflight:
+    image: traystack-backend:pg18-rehearsal
+    environment: *rehearsal-database
   api:
     image: traystack-backend:pg18-rehearsal
     environment: *rehearsal-database

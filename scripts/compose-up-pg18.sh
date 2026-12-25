@@ -12,7 +12,7 @@ selected=0
 for arg in "$@"; do
   case "$arg" in
     -d|--detach|--wait|--build|--no-build|--force-recreate) ;;
-    postgres|migrate|api|worker|frontend)
+    postgres|storage-preflight|migrate|api|worker|frontend)
       if [ "$selected" = 0 ] && [ "$arg" = postgres ]; then mode=db-only
       else mode=full
       fi
@@ -38,7 +38,7 @@ s = c["services"]
 def check_no_shadow(service):
     if any(s[service].get(key) for key in ("tmpfs", "volumes_from", "configs", "secrets", "devices")):
         raise SystemExit("Unsupported additional storage override: " + service)
-def check_mount(service, key, dest):
+def check_mount(service, key, dest, readonly=False):
     check_no_shadow(service)
     mounts = s[service].get("volumes", [])
     matches = [m for m in mounts if m.get("target") == dest]
@@ -48,7 +48,7 @@ def check_mount(service, key, dest):
     if (vol.get("name") != p + "_" + key or vol.get("external") or
             vol.get("driver") not in (None, "local") or vol.get("driver_opts")):
         raise SystemExit("Unexpected external, aliased or renamed volume: " + key)
-    if matches[0].get("read_only") or matches[0].get("volume", {}).get("subpath"):
+    if bool(matches[0].get("read_only")) != readonly or matches[0].get("volume", {}).get("subpath"):
         raise SystemExit("Unexpected read-only or subpath mount: " + service)
 pg = s["postgres"]
 if pg.get("image") != "postgres:18":
@@ -69,10 +69,11 @@ if s["postgres"].get("depends_on", {}).get("pg18-preflight", {}).get("condition"
     raise SystemExit("Missing PG18 startup gate")
 check_mount("api", "blob_storage_pg18", "/data/blobs")
 check_mount("worker", "blob_storage_pg18", "/data/blobs")
+check_mount("storage-preflight", "blob_storage_pg18", "/data/blobs", readonly=True)
 db = pg.get("environment", {})
 user, password, database = (db.get(k) for k in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"))
 expected = "postgresql+psycopg://" + user + ":" + password + "@postgres:5432/" + database
-for role in ("api", "worker", "migrate"):
+for role in ("api", "worker", "migrate", "storage-preflight"):
     svc = s[role]
     check_no_shadow(role)
     env = svc.get("environment", {})
@@ -80,7 +81,11 @@ for role in ("api", "worker", "migrate"):
         raise SystemExit("Unexpected application database or storage destination: " + role)
     if len(svc.get("volumes", [])) != (0 if role == "migrate" else 1):
         raise SystemExit("Unexpected additional application mount: " + role)
-if s["migrate"].get("depends_on", {}).get("postgres", {}).get("condition") != "service_healthy":
+if s["storage-preflight"].get("depends_on", {}).get("postgres", {}).get("condition") != "service_healthy":
+    raise SystemExit("Unexpected storage-preflight dependency")
+if s["storage-preflight"].get("command") != ["python", "-m", "traystack.check_blob_store"] or s["storage-preflight"].get("entrypoint") is not None:
+    raise SystemExit("Unexpected storage-preflight command")
+if s["migrate"].get("depends_on", {}).get("storage-preflight", {}).get("condition") != "service_completed_successfully":
     raise SystemExit("Unexpected migration service dependency")
 for role in ("api", "worker"):
     if s[role].get("depends_on", {}).get("migrate", {}).get("condition") != "service_completed_successfully":

@@ -44,6 +44,17 @@ services:
       PROCESSING_MAX_PAGES: ${PROCESSING_MAX_PAGES:-100}
     command: [alembic, upgrade, head]
     depends_on:
+      storage-preflight:
+        condition: service_completed_successfully
+  storage-preflight:
+    build: ./backend
+    image: traystack-backend:local
+    environment: *backend-environment
+    command: [python, -m, traystack.check_blob_store]
+    read_only: true
+    volumes:
+      - blob_storage_pg18:/data/blobs:ro
+    depends_on:
       postgres:
         condition: service_healthy
   api:

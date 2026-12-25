@@ -69,7 +69,7 @@ API documentation assets are also served locally.
 - API documentation: <http://localhost:8080/docs> or <http://localhost:8000/docs>
 - Readiness: <http://localhost:8000/api/health>
 
-PostgreSQL, migrations, API, worker and web server start in dependency order.
+PostgreSQL, read-only database/blob alignment check, migrations, API, worker and web server start in dependency order.
 The migration job normally exits with code 0. Data/originals live in named Docker
 volumes; `docker compose down` stops the stack and retains volumes.
 The default is PostgreSQL 18 with new database and blob volumes. Existing

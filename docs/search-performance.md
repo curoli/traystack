@@ -160,7 +160,7 @@ complete searches from aborts and discard partial result lists.
 For the real HTTP run, choose a **new, disposable project name** and unused ports:
 
 ```sh
-WEB_PORT=18080 API_PORT=18000 docker compose -p traystack-search-evaluation up -d --build --wait
+COMPOSE_PROJECT_NAME=traystack-search-evaluation WEB_PORT=18080 API_PORT=18000 ./scripts/compose-up-pg18.sh -d --build --wait
 .venv/bin/python -m scripts.evaluate_search_api --base-url http://localhost:18080 --count 32 --output data/performance/api-report.json
 WEB_PORT=18080 API_PORT=18000 docker compose -p traystack-search-evaluation down -v
 ```

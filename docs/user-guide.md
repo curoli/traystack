@@ -22,8 +22,8 @@ other languages. Updated: 1 November 2026.
 ### Requirements and startup
 
 You need the checked-out repository, Docker with Compose v2, and access to the
-Docker daemon. Python, Node and OCR tools do not need separate host installations
-for normal Docker operation.
+Docker daemon, plus Python 3 for the guarded startup helper. Node and OCR tools
+do not need separate host installations for normal Docker operation.
 
 The first build downloads container images, dependencies and the pinned local
 embedding model/tokenizer (about 135 MB). Once built, the app processes documents
