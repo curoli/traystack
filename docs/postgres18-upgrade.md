@@ -38,7 +38,11 @@ disposable fixture is recreated and does not resolve an application volume.
    (allow its configured 45s termination grace). Verify `migrate`, import
    scripts, and external writers are inactive and the worker has stopped;
    inspect application and database connection/transaction state and
-   incomplete jobs. All writing processes, including direct HTTP clients,
+   incomplete jobs. Prefer draining all queued/running jobs; if a worker was
+   interrupted, record the affected jobs for recovery after cutover, as described
+   in [README](../README.md#recover-a-job-after-a-worker-crash). A normal restart
+   claims queued jobs only and does not resolve stranded running jobs.
+   All writing processes, including direct HTTP clients,
    must be blocked before copying *either* data store. Keep PostgreSQL running
    solely for the backup operator.
 3. Save the database and blobs as **one recovery set** in protected independent
@@ -68,7 +72,18 @@ disposable fixture is recreated and does not resolve an application volume.
    explicitly resolve conflicts with default initialized databases/roles.
    Restore with `psql -X --set=ON_ERROR_STOP=1` for reviewed globals and
    `pg_restore --exit-on-error --create` through a maintenance database.
-   Never strip owners/grants or ignore errors. Confirm PG18 version,
+   The archive's original database name is used by `--create`; the
+   connection database is not a rename target. Verify the restore's actual
+   database name, not merely its exit status. For an actual cutover retain the
+   original database name and matching app credentials. For this synthetic
+   rehearsal, a typical archive creates `traystack` but the override connects to
+   `traystack_rehearsal`. With no application services connected, explicitly
+   reconcile this difference: after verifying the newly initialized
+   `traystack_rehearsal` is empty, rename it to a distinct unused name, and rename
+   the restored database to `traystack_rehearsal`; verify the resulting database
+   identity and ownership. If a synthetic source uses different role/password
+   settings, reconcile only the disposable target role to the synthetic
+   credentials. Never strip owners/grants or ignore errors. Confirm PG18 version,
    `SHOW data_directory`, target mount, authentication, extension/collation
    metadata and role/DB ownership. Analyze restored DB for planner statistics.
 6. Extract the blob archive into the new, empty blob volume with ownership and
@@ -76,23 +91,36 @@ disposable fixture is recreated and does not resolve an application volume.
    inventory, every file's relative hash, and DB references against the recovery
    set. Compare source/target schema, migration version, table digests, counts,
    sequence values and grants. Check that the backend can read the blob paths
-   under its actual container user. Run the existing Alembic migration service
-   at the same application revision only after restoration; it should be
-   at the same head. Any new schema migration is a separate change.
-7. With ingress still blocked, run read-only acceptance checks: API health, same
-   document IDs, text/snippets/provenance, originals and derived artifact
-   downloads with byte hashes, processing status, saved search runs and review
-   decisions, and search results. On a disposable target clone exercise a new
-   upload, worker processing/OCR, search and review update; inspect job retries
-   and confirm a container recreation retains data. Do not mutate the real
-   migration target just to test it before the cutover. Record the exact point
-   when a PG18 API or worker is first allowed to write (worker recovery may
-   itself write before HTTP ingress opens).
-8. After checks, point the authorized app deployment at the verified new
-   database/blob pair and start services; reopen ingress only after health
-   checks pass. Monitor worker progress, real API errors, storage usage,
-   processing, search and backup completion. Set a retention period and
-   demonstrate a new PG18 backup/restore before asking to remove any PG17 data.
+   under its actual container user. Using the exact configured application
+   database URL, verify `current_database()`, Alembic revision, known document
+   IDs and row counts before allowing the migration service to start. An empty
+   database accidentally initialized by Alembic is not a successful migration.
+   Run Alembic at the same application revision only on the disposable clone;
+   it should already be at the same head. Any new schema migration is separate.
+7. With ingress still blocked, keep the actual target restricted to read-only
+   DB/volume verification. Run **all application acceptance on a disposable
+   restored DB/blob clone**: API health, same document IDs,
+   text/snippets/provenance, original and derived downloads with byte hashes,
+   processing status, saved search runs, reviews, and search results. Health
+   checks create temporary files and semantic search can write embedding caches,
+   so even apparent read-only API checks are not suitable for preserving a
+   pristine target. On the clone exercise a new upload, worker/OCR, search and
+   review update; confirm a container recreation retains data and verify the
+   interrupted-job recovery procedure.
+8. After checks and explicit cutover approval, point the authorized app
+   deployment at the verified new database/blob pair. Treat the first target
+   migration, API or worker invocation (including recovery) as a write boundary;
+   do not assume blocking HTTP ingress prevents writes. If interrupted running
+   jobs were recorded, keep all workers stopped, verify the exact target project,
+   resolved database URL and blob mount, and use that target's explicit Compose
+   selectors to run `run --rm --no-deps worker python -m traystack.worker
+   --recover-running`; verify interrupted jobs become failed, then start the
+   worker and retry each intended job as a new run. Only do this on the accepted
+   target after approval; use the corresponding source recovery procedure if
+   rolling back a pre-cutover interruption. Reopen ingress after health checks.
+   Monitor worker progress, API errors, storage, processing/search and backup
+   completion. Demonstrate a new PG18 backup/restore and agree retention before
+   asking to remove any PG17 data.
 
 ## Rollback
 
