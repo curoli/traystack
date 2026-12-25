@@ -80,6 +80,12 @@ for role in ("api", "worker", "migrate", "storage-preflight"):
     svc = s[role]
     check_no_shadow(role)
     env = svc.get("environment", {})
+    # libpq can apply environment connection options even when the URL is
+    # identical (e.g. PGOPTIONS search_path or PGHOSTADDR). Reject such
+    # service-specific overrides rather than checking a different DB/schema.
+    if any(key in env for key in ("PGOPTIONS", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE",
+                                  "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD")):
+        raise SystemExit("Unsupported libpq connection environment override: " + role)
     if env.get("DATABASE_URL") != expected or env.get("STORAGE_PATH") != "/data/blobs":
         raise SystemExit("Unexpected application database or storage destination: " + role)
     if len(svc.get("volumes", [])) != (0 if role == "migrate" else 1):

@@ -136,6 +136,15 @@ services:
 YAML
  if COMPOSE_FILE="$COMPOSE_FILE:$root/unsafe.yaml" ./scripts/compose-up-pg18.sh -d postgres >"$root/unsafe-app.log" 2>&1; then exit 1; fi
  grep -q 'Unexpected application database or storage destination' "$root/unsafe-app.log"
+ cat > "$root/unsafe.yaml" <<'YAML'
+services:
+  api:
+    environment:
+      PGOPTIONS: "-csearch_path=synthetic_custom"
+YAML
+ if COMPOSE_FILE="$COMPOSE_FILE:$root/unsafe.yaml" ./scripts/compose-up-pg18.sh -d postgres >"$root/unsafe-libpq.log" 2>&1; then exit 1; fi
+ grep -q 'Unsupported libpq connection environment override' "$root/unsafe-libpq.log"
+
 
   # Clean default must refuse unguarded direct invocation.
  if "${C[@]}" up -d --wait postgres >"$root/$project.direct.log" 2>&1; then echo 'FAIL direct startup bypassed preflight'; exit 1; fi
