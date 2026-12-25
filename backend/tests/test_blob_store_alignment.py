@@ -48,7 +48,9 @@ def test_existing_artifacts_require_matching_blob_store(client, database_url, tm
     assert check_blob_store(database_url, replacement) == 0
 
 
-def test_partial_missing_artifacts_remain_recoverable(client, database_url, tmp_path, monkeypatch, capsys):
+def test_partial_missing_artifacts_remain_recoverable(
+    client, database_url, tmp_path, monkeypatch, capsys
+):
     upload(client, "A-confidentiality.pdf")
     upload(client, "D-delivery.pdf")
     root = client.app.state.storage.root
