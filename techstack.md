@@ -18,7 +18,7 @@ links to its official documentation or upstream project.
 | Technology | Type | Version used | Role and advantage compared with alternatives |
 | --- | --- | --- | --- |
 | [Python](https://docs.python.org/3.14/) | Language / interpreter binary | Docker: 3.14; package requires ≥3.12 | API, processing worker, matching and evaluation share one language and its PDF/OCR/ML libraries. This avoids a separate inference service and cross-language pipeline for this app. |
-| [PostgreSQL](https://www.postgresql.org/docs/17/index.html) | Database server binary / container | `postgres:17` (`17.9` observed) | Documents, jobs, provenance, decisions and saved snapshots share transactional storage. Row locking, repeatable-read snapshots and JSONB suit concurrent workers and reproducible search better than an embedded SQLite deployment. A separate document database would split transactional state. |
+| [PostgreSQL](https://www.postgresql.org/docs/18/index.html) | Database server binary / container | `postgres:18` (`18.7` observed) | Documents, jobs, provenance, decisions and saved snapshots share transactional storage. Row locking, repeatable-read snapshots and JSONB suit concurrent workers and reproducible search better than an embedded SQLite deployment. A separate document database would split transactional state. |
 | [Docker Engine](https://docs.docker.com/engine/) | Container runtime / host binary | `29.9.2` observed; no exact version pinned by repo | Packages Python, OCR binaries and web serving consistently rather than requiring each developer to install them manually. Adds container build/storage overhead. |
 | [Docker Compose](https://docs.docker.com/compose/) | Host CLI / service orchestration | `5.6.1` observed; repo uses the Compose specification | Starts database, migrations, API, worker and frontend with dependency checks and volumes. Less operational setup than Kubernetes for a local, single-host demo. It is not a multi-host scheduler. |
 | [NGINX unprivileged image](https://github.com/nginx/docker-nginx-unprivileged) | Web-server binary / container | `nginxinc/nginx-unprivileged:stable-alpine` (`NGINX 1.30.6` observed) | Serves compiled static assets and proxies `/api` from one origin without running Node in production. The unprivileged image runs without a root web-server process. |
@@ -85,7 +85,7 @@ Python lockfile to reproduce those versions. This table intentionally omits most
 transitive packages; the lockfiles are the complete inventories.
 
 Container tags are floating within their named tracks: Python 3.14, Node 26,
-PostgreSQL 17 and NGINX stable. Debian OCR packages and host Docker tools are not
+PostgreSQL 18 and NGINX stable. Debian OCR packages and host Docker tools are not
 patch-pinned either. A later rebuild may produce different observed binary
 versions. For a fully reproducible release, also record/pin image digests and OS
 packages. Updating this inventory does not itself upgrade any dependency.

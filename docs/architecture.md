@@ -7,7 +7,7 @@ inheritance and Microsoft alternatives are covered in the [production proposal](
 flowchart LR
     Browser[React / TypeScript] --> Web[Nginx :8080]
     Web --> API[FastAPI :8000]
-    API --> DB[(PostgreSQL 17)]
+    API --> DB[(PostgreSQL 18)]
     API --> Blobs[(SHA-256 file storage)]
     Migration[Alembic: startup job] --> DB
     Worker[Separate Python worker] --> DB

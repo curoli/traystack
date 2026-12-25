@@ -28,8 +28,18 @@ resolves the Compose project and exact target mounts, checks legacy DB/blob
 volumes using networkless read-only utility mounts, and refuses to start if
 either legacy volume contains files. A Compose dependency rejects accidental
 direct `docker compose up` without the helper. Python 3 and Docker Compose
-are required. Do not set its internal startup marker by hand. Custom project
-names/overrides must be verified against the actual legacy volumes.
+are required. Do not set its internal startup marker by hand. The helper uses
+ordinary Compose project/file/`.env` discovery; select
+`COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` in the environment rather than
+passing project/file flags to the helper. For an existing installation, the
+project name **must match** its original Compose project (inspect the old
+container's `com.docker.compose.project` label and mount names). A renamed
+checkout may otherwise resolve a different, fresh project. The helper rejects
+unsupported storage, PGDATA, command and app destination overrides. A full app
+startup also refuses an asymmetric target pair (only a database or only a
+blob volume). For a separately prepared database-only target, restore or
+explicitly create the matching new blob target as appropriate to the verified
+recovery set before starting the application.
 After an explicitly authorized backup/restore and verification, start with
 `PG18_LEGACY_MIGRATION_CONFIRMED=1 ./scripts/compose-up-pg18.sh -d --wait` using
 the exact project containing the restored DB/blob pair. The helper requires an

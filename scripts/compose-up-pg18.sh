@@ -4,10 +4,25 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 die() { printf '%s\n' "$*" >&2; exit 1; }
-# Use an explicit base file unless the operator supplied Compose files.
-# Custom files must resolve to the same protected, project-scoped volume layout.
-: "${COMPOSE_FILE:=$root/compose.yaml}"
-export COMPOSE_FILE
+# Restrict forwarded arguments to ordinary up flags and known services.
+# Project/file selectors belong in COMPOSE_PROJECT_NAME/COMPOSE_FILE, so
+# exactly the same resolved configuration is validated and then started.
+mode=full
+selected=0
+for arg in "$@"; do
+  case "$arg" in
+    -d|--detach|--wait|--build|--no-build|--force-recreate) ;;
+    postgres|migrate|api|worker|frontend)
+      if [ "$selected" = 0 ] && [ "$arg" = postgres ]; then mode=db-only
+      else mode=full
+      fi
+      selected=$((selected + 1))
+      ;;
+    *) die 'Unsupported startup argument; set Compose project/files via environment and use ordinary up flags.' ;;
+  esac
+done
+# Use normal Compose file and .env discovery exactly as subsequent lifecycle
+# commands do. Explicit COMPOSE_FILE overrides still undergo layout checks.
 # Resolve the exact project and mounts that Compose itself will use, without
 # printing the environment (which may contain credentials).
 config=$(PG18_PREFLIGHT_OK=0 docker compose --project-directory "$root" config --format json) ||
@@ -25,10 +40,19 @@ def check_mount(service, key, dest):
     matches = [m for m in mounts if m.get("target") == dest]
     if len(matches) != 1 or matches[0].get("type") != "volume" or matches[0].get("source") != key:
         raise SystemExit("Unexpected Compose mount: " + service)
-    if v[key].get("name") != p + "_" + key or v[key].get("external"):
-        raise SystemExit("Unexpected external or renamed volume: " + key)
-if s["postgres"].get("image") != "postgres:18":
+    vol = v[key]
+    if (vol.get("name") != p + "_" + key or vol.get("external") or
+            vol.get("driver") not in (None, "local") or vol.get("driver_opts")):
+        raise SystemExit("Unexpected external, aliased or renamed volume: " + key)
+    if matches[0].get("read_only") or matches[0].get("volume", {}).get("subpath"):
+        raise SystemExit("Unexpected read-only or subpath mount: " + service)
+pg = s["postgres"]
+if pg.get("image") != "postgres:18":
     raise SystemExit("Unexpected PostgreSQL image")
+if pg.get("environment", {}).get("PGDATA") not in (None, "/var/lib/postgresql/18/docker"):
+    raise SystemExit("Unexpected PGDATA override")
+if pg.get("entrypoint") is not None or pg.get("command") is not None:
+    raise SystemExit("Unexpected PostgreSQL startup command override")
 check_mount("postgres", "postgres18_data", "/var/lib/postgresql")
 if len(s["postgres"].get("volumes", [])) != 1:
     raise SystemExit("Unexpected additional PostgreSQL mount")
@@ -39,17 +63,38 @@ if s["postgres"].get("depends_on", {}).get("pg18-preflight", {}).get("condition"
     raise SystemExit("Missing PG18 startup gate")
 check_mount("api", "blob_storage_pg18", "/data/blobs")
 check_mount("worker", "blob_storage_pg18", "/data/blobs")
+db = pg.get("environment", {})
+user, password, database = (db.get(k) for k in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"))
+expected = "postgresql+psycopg://" + user + ":" + password + "@postgres:5432/" + database
+for role in ("api", "worker", "migrate"):
+    svc = s[role]
+    env = svc.get("environment", {})
+    if env.get("DATABASE_URL") != expected or env.get("STORAGE_PATH") != "/data/blobs":
+        raise SystemExit("Unexpected application database or storage destination: " + role)
+    if len(svc.get("volumes", [])) != (0 if role == "migrate" else 1):
+        raise SystemExit("Unexpected additional application mount: " + role)
+if s["migrate"].get("depends_on", {}).get("postgres", {}).get("condition") != "service_healthy":
+    raise SystemExit("Unexpected migration service dependency")
+for role in ("api", "worker"):
+    if s[role].get("depends_on", {}).get("migrate", {}).get("condition") != "service_completed_successfully":
+        raise SystemExit("Unexpected app service dependency: " + role)
 print(p)
 ') || die 'Unsupported Compose layout; review custom deployment before startup.'
 unset config
 # A failed Docker query is not the same as an absent volume.
 volumes=$(docker volume ls --format '{{.Name}}') || die 'Cannot inspect Docker volumes safely.'
 exists() { printf '%s\n' "$volumes" | grep -Fxq -- "$1"; }
+local_volume() {
+  info=$(docker volume inspect --format '{{.Driver}} {{json .Options}}' "$1") || return 1
+  case "$info" in
+    'local null'|'local {}') ;;
+    *) return 1 ;;
+  esac
+}
 probe() {
   volume=$1; mode=$2
   if ! exists "$volume"; then printf '%s\n' absent; return; fi
-  driver=$(docker volume inspect --format '{{.Driver}}' "$volume") || return 1
-  [ "$driver" = local ] || return 1
+  local_volume "$volume" || return 1
   # The legacy is mounted read-only into a networkless utility, never into
   # PostgreSQL itself or the application. No source file contents are logged.
   docker run --rm --network none --read-only --security-opt no-new-privileges \
@@ -71,6 +116,31 @@ probe() {
       fi
     ' sh "$mode"
 }
+target_db_volume="${project}_postgres18_data"
+if exists "$target_db_volume"; then
+  local_volume "$target_db_volume" || die 'Unsupported existing target database volume storage.'
+fi
+target_blob_volume="${project}_blob_storage_pg18"
+if exists "$target_blob_volume"; then
+  local_volume "$target_blob_volume" || die 'Unsupported existing target blob volume storage.'
+fi
+# Do not create an empty store beside an existing counterpart on full app
+# startup. DB-only preparation is intentionally controlled and never starts
+# migrations, API or worker; paired storage is required before full startup.
+if [ "$mode" = full ]; then
+  if exists "$target_db_volume"; then
+    exists "$target_blob_volume" || die 'Existing target database has no matching target blob volume.'
+  elif exists "$target_blob_volume"; then
+    die 'Existing target blob volume has no matching target database volume.'
+  fi
+  if exists "$target_blob_volume"; then
+    blob_state=$(probe "$target_blob_volume" nonempty) || die 'Could not inspect target blob volume.'
+    if [ "$blob_state" = populated ]; then
+      db_state=$(probe "$target_db_volume" version18) || die 'Could not inspect target database volume.'
+      [ "$db_state" = ready ] || die 'Populated target blob volume requires an initialized PG18 database.'
+    fi
+  fi
+fi
 legacy_db=$(probe "${project}_postgres_data" nonempty) || die 'Could not safely inspect legacy database volume.'
 legacy_blob=$(probe "${project}_blob_storage" nonempty) || die 'Could not safely inspect legacy blob volume.'
 if [ "$legacy_db" = populated ] || [ "$legacy_blob" = populated ]; then
