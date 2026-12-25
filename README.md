@@ -111,8 +111,10 @@ to separate demonstrations and tests from normal data.
 
 ## Development and checks
 
-Use Python 3.13 (minimum 3.12), Node 20.19+ or 22+, and npm. Python lock files were
-created with Python 3.13. Local OCR tests need Tesseract with English installed,
+Use Python 3.14 (matching the backend container), Node 20.19+ or 22+, and npm.
+Python lock files were created with Python 3.13 and are retained for 3.14.
+Python 3.15 is not supported by the locked ONNX Runtime release. Local OCR tests
+need Tesseract with English installed,
 for example `sudo apt-get install tesseract-ocr tesseract-ocr-eng` on Debian/Ubuntu.
 The default container backend is PaddleOCR PP-OCRv6 small via RapidOCR/ONNX Runtime,
 with English/German support and verified local model files. For local PaddleOCR
