@@ -3,7 +3,7 @@
 name: traystack-pg18-rehearsal
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_USER: traystack
       POSTGRES_PASSWORD: traystack_rehearsal
