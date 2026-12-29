@@ -1,4 +1,10 @@
-# PostgreSQL 17 → 18 upgrade runbook
+# PostgreSQL 17 → 18 upgrade runbook (historical)
+
+> **Archived instructions, not current startup.** For a new installation or
+> migration to PostgreSQL 19, follow [the current runbook](postgres19-upgrade.md).
+> The commands below refer to the PG18 revision, not this checkout. For rollback
+> only, retrieve the previously verified PG18 application/configuration from
+> its recorded revision; never apply these steps to a PG19 recovery set.
 
 This is a planning/rehearsal aid for TrayStack's implemented local Compose
 deployment, not authorization to migrate actual data or deploy the proposed

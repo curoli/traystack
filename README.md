@@ -62,7 +62,7 @@ The running app needs no cloud services, API keys or external network calls;
 API documentation assets are also served locally.
 
 ```sh
-./scripts/compose-up-pg18.sh --build
+./scripts/compose-up-pg19.sh --build
 ```
 
 - Interface: <http://localhost:8080>
@@ -72,10 +72,13 @@ API documentation assets are also served locally.
 PostgreSQL, read-only database/blob alignment check, migrations, API, worker and web server start in dependency order.
 The migration job normally exits with code 0. Data/originals live in named Docker
 volumes; `docker compose down` stops the stack and retains volumes.
-The default is PostgreSQL 18 with new database and blob volumes. Existing
-PG17 installations are not silently started against empty data: the startup
+The default is PostgreSQL 19 in a separate Compose project `traystack-pg19`
+and new database and blob volumes. The former `traystack` project keeps its
+original labels/volumes, even if current project volumes are removed. A custom
+historical project `myproject` maps to the new `myproject-pg19`. Existing
+PG17 and PG18 installations are not silently started against empty data: the startup
 helper refuses if legacy database or blob data exists, until a verified
-migration has been explicitly confirmed. See the [upgrade runbook](docs/postgres18-upgrade.md).
+migration has been explicitly confirmed. See the [upgrade runbook](docs/postgres19-upgrade.md).
 Use the helper rather than direct `docker compose up`.
 
 Defaults work without `.env`. Copy `.env.example` to `.env` for customization,

@@ -1,31 +1,36 @@
-name: traystack
+name: traystack-pg19
 services:
-  pg18-preflight:
-    image: postgres:18
+  pg19-preflight:
+    image: postgres:19
     network_mode: none
     read_only: true
     environment:
-      PG18_PREFLIGHT_OK: ${PG18_PREFLIGHT_OK:-0}
+      PG19_PREFLIGHT_OK: ${PG19_PREFLIGHT_OK:-0}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        if [ "$${PG18_PREFLIGHT_OK}" != 1 ]; then
-          printf '%s\n' 'Start via ./scripts/compose-up-pg18.sh; legacy data must be migrated explicitly.' >&2
+        if [ "$${PG19_PREFLIGHT_OK}" != 1 ]; then
+          printf '%s\n' 'Start via ./scripts/compose-up-pg19.sh; legacy data must be migrated explicitly.' >&2
           exit 1
         fi
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-traystack}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-traystack_local}
       POSTGRES_DB: ${POSTGRES_DB:-traystack}
     depends_on:
-      pg18-preflight:
+      pg19-preflight:
         condition: service_completed_successfully
     volumes:
-      - postgres18_data:/var/lib/postgresql
+      - postgres19_data:/var/lib/postgresql
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" &&
+          PGPASSWORD="$${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -Atc "SHOW server_version_num" |
+          grep -Eq '^19[0-9]{4}$$'
       interval: 3s
       timeout: 3s
       retries: 20
@@ -53,7 +58,7 @@ services:
     command: [python, -m, traystack.check_blob_store]
     read_only: true
     volumes:
-      - blob_storage_pg18:/data/blobs:ro
+      - blob_storage_pg19:/data/blobs:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,7 +69,7 @@ services:
     ports:
       - '127.0.0.1:${API_PORT:-8000}:8000'
     volumes:
-      - blob_storage_pg18:/data/blobs
+      - blob_storage_pg19:/data/blobs
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -78,7 +83,7 @@ services:
     environment: *backend-environment
     command: [python, -m, traystack.worker]
     volumes:
-      - blob_storage_pg18:/data/blobs
+      - blob_storage_pg19:/data/blobs
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -91,5 +96,5 @@ services:
       api:
         condition: service_healthy
 volumes:
-  postgres18_data:
-  blob_storage_pg18:
+  postgres19_data:
+  blob_storage_pg19:

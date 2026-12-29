@@ -1,0 +1,15 @@
+name: PostgreSQL 19 storage safeguards
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  storage-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: ./scripts/test-pg19-startup.sh
+      - run: ./scripts/test-pg19-restore.sh
