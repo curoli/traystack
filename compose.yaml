@@ -1,4 +1,4 @@
-name: traystack
+name: traystack-pg19
 services:
   pg19-preflight:
     image: postgres:19

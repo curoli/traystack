@@ -7,7 +7,7 @@ project name and ports isolate demo data. A new project creates new volumes.
 Build needs registry access; the running app needs no external services.
 
 ```sh
-COMPOSE_PROJECT_NAME=traystack-m4-review WEB_PORT=18080 API_PORT=18000 ./scripts/compose-up-pg19.sh -d --build --wait
+COMPOSE_PROJECT_NAME=traystack-m4-review-pg19 WEB_PORT=18080 API_PORT=18000 ./scripts/compose-up-pg19.sh -d --build --wait
 python3 scripts/demo_smoke.py --base-url http://localhost:18080
 ```
 

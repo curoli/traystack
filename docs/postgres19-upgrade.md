@@ -14,9 +14,20 @@ encoding/collations, free space, backup policy and actual storage backend.
 
 | Source/default | Database volume | Blob volume | PostgreSQL data directory |
 |---|---|---|---|
-| PG17 (historical) | `<project>_postgres_data` | `<project>_blob_storage` | `/var/lib/postgresql/data` |
-| PG18 (historical) | `<project>_postgres18_data` | `<project>_blob_storage_pg18` | `/var/lib/postgresql/18/docker` |
-| PG19 (new default) | `<project>_postgres19_data` | `<project>_blob_storage_pg19` | `/var/lib/postgresql/19/docker` |
+| PG17 (historical) | `<old-project>_postgres_data` | `<old-project>_blob_storage` | `/var/lib/postgresql/data` |
+| PG18 (historical) | `<old-project>_postgres18_data` | `<old-project>_blob_storage_pg18` | `/var/lib/postgresql/18/docker` |
+| PG19 (new default) | `<old-project>-pg19_postgres19_data` | `<old-project>-pg19_blob_storage_pg19` | `/var/lib/postgresql/19/docker` |
+
+The default old project is `traystack`; its new project is `traystack-pg19`.
+For custom projects use the exact prior project plus `-pg19`. This is a separate
+Compose **project identity**, not just different volume names: Compose versions
+may delete volumes by project label on `down -v`, including omitted volumes.
+The PG19 helper refuses names without `-pg19`, unexpected volumes bearing the
+new project label, or existing target volumes not owned by that new project.
+Never set the old project name in a PG19 `.env` or use the old project name
+with the new Compose file, especially for `down -v`. Inspect the effective
+project before lifecycle commands; data-bearing projects must use `down`
+without `-v`.
 
 PG18/19 mount the parent directory `/var/lib/postgresql`; PG17 mounted the
 old data directory. Both historical pairs remain entirely outside current
@@ -34,15 +45,20 @@ direct `docker compose up` without the helper. Python 3 and Docker Compose
 are required. Do not set its internal startup marker by hand. The helper uses
 ordinary Compose project/file/`.env` discovery; select
 `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` in the environment rather than
-passing project/file flags to the helper. For an existing installation, the
-project name **must match** its original Compose project (inspect the old
-container's `com.docker.compose.project` label and mount names). A renamed
-checkout may otherwise resolve a different, fresh project. The helper rejects
+passing project/file flags to the helper. For an existing installation, the new project name **must be** the original
+Compose project name with the `-pg19` suffix appended (inspect the old
+container's `com.docker.compose.project` label and mount names). The helper
+derives the historical project by removing the suffix. A different prefix
+would resolve a different, fresh project and must not be used for migration. The helper rejects
 unsupported storage, PGDATA, command and app destination overrides. A full app
 startup also refuses an asymmetric target pair (only a database or only a
 blob volume). For a separately prepared database-only target, restore or
 explicitly create the matching new blob target as appropriate to the verified
-recovery set before starting the application. Before Alembic or any application
+recovery set before starting the application. If manually creating the target
+blob volume, its exact name is `<new-project>_blob_storage_pg19` and it must
+bear `com.docker.compose.project=<new-project>` and
+`com.docker.compose.volume=blob_storage_pg19` labels; never relabel an old
+volume. The database target is created by the new Compose project itself. Before Alembic or any application
 writer starts, the read-only storage-preflight service verifies each existing
 artifact key and its recorded file size using the target blob volume; it
 refuses a wholly mismatched replacement (artifact references exist but not
@@ -205,7 +221,7 @@ no real `.env` file, and the explicit project name. Inspect
 the resolved service mounts and endpoints before starting:
 
 ```sh
-export COMPOSE_PROJECT_NAME=traystack-pg19-rehearsal
+export COMPOSE_PROJECT_NAME=traystack-rehearsal-pg19
 export COMPOSE_FILE=compose.yaml:compose.pg19-rehearsal.yaml
 docker compose config
 ./scripts/compose-up-pg19.sh -d --wait postgres
@@ -237,7 +253,8 @@ to your usual checkout.
 
 Run `./scripts/test-pg19-startup.sh` and `./scripts/test-pg19-restore.sh`
 with Docker Compose available. Both use random disposable projects and
-synthetic fixtures; CI runs these tests too. The restore test exports a real
+synthetic fixtures; CI runs these tests too. The test fixtures are labeled with their actual distinct historical Compose
+project identity. The restore test exports a real
 PG18 database with PG19 `pg_dump`, restores to PG19, compares rows/sequence
 and every synthetic blob hash, checks the PG18 source pair survives and confirms its
 usability after target removal. It is not a test of real user data.

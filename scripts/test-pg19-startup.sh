@@ -7,31 +7,30 @@ root=$(mktemp -d)
 suffix=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 (
  export COMPOSE_DISABLE_ENV_FILE=1
- project="pg19-guard-$repo-$suffix"
+ legacy_project="pg19-guard-$repo-$suffix"
+ project="$legacy_project-pg19"
  export COMPOSE_PROJECT_NAME="$project"
  export API_PORT=55496 WEB_PORT=55497 POSTGRES_USER=traystack POSTGRES_PASSWORD=traystack_local POSTGRES_DB=traystack
  unset PG19_PREFLIGHT_OK PG19_LEGACY_MIGRATION_CONFIRMED COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
- if [ "$repo" = rimbun ]; then file=docker-compose.yml; legacy="$project"_postgres-data; target="$project"_postgres19-data; legacyblob=; targetblob=; else file=compose.yaml; legacy="$project"_postgres_data; target="$project"_postgres19_data; legacyblob="$project"_blob_storage; targetblob="$project"_blob_storage_pg19; fi
- # Preserve normal base configuration; Rimbun uses a test-only loopback
- # port override so no shared application endpoint is touched.
- if [ "$repo" = rimbun ]; then
-  cat > "$root/port.yaml" <<'YAML'
-services:
-  postgres:
-    ports: !override
-      - "127.0.0.1:55436:5432"
-YAML
-  export COMPOSE_FILE="$PWD/$file:$root/port.yaml"
- else
-  export COMPOSE_FILE="$PWD/$file"
- fi
+ file=compose.yaml
+ legacy="${legacy_project}_postgres_data"
+ legacyblob="${legacy_project}_blob_storage"
+ target="${project}_postgres19_data"
+ targetblob="${project}_blob_storage_pg19"
+ export COMPOSE_FILE="$PWD/$file"
  C=(docker compose --env-file /dev/null -p "$project")
  existing_containers=$(docker ps -aq --filter label=com.docker.compose.project="$project")
- existing_volumes=$(docker volume ls -q --filter name="^$project")
+ existing_volumes=$(docker volume ls -q --filter name="^$legacy_project")
  existing_networks=$(docker network ls -q --filter label=com.docker.compose.project="$project")
  test -z "$existing_containers$existing_volumes$existing_networks"
  owned_fixture() {
-  [ "$(docker volume inspect --format '{{index .Labels "com.fiverays.pg19-fixture"}}' "$1")" = "$project" ]
+  [ "$(docker volume inspect --format '{{index .Labels "com.fiverays.pg19-fixture"}}' "$1")" = "$project" ] &&
+  [ "$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$1")" = "$legacy_project" ]
+ }
+ create_legacy(){
+  local v=$1 key=${1#"${legacy_project}_"}
+  docker volume create --label com.fiverays.pg19-fixture="$project" \
+    --label com.docker.compose.project="$legacy_project" --label com.docker.compose.volume="$key" "$v" >/dev/null
  }
  down_current(){
   # Only remove volumes explicitly created by this test, and current Compose
@@ -49,8 +48,8 @@ YAML
  cleanup(){
   down_current || return 1
   local names
-  names=$(docker volume ls -q --filter name="^$project") || return 1
-  for v in "$legacy" "$legacyblob" "${project}_postgres18_data" "${project}_blob_storage_pg18"; do
+  names=$(docker volume ls -q --filter name="^${legacy_project}_") || return 1
+  for v in "$legacy" "$legacyblob" "${legacy_project}_postgres18_data" "${legacy_project}_blob_storage_pg18"; do
    [ -n "$v" ] || continue
    if printf '%s\n' "$names" | grep -Fxq "$v"; then
     owned_fixture "$v" || return 1
@@ -63,6 +62,19 @@ YAML
  # before any PostgreSQL target is created.
  if ./scripts/compose-up-pg19.sh -p "$project" -d postgres >"$root/unsafe-args.log" 2>&1; then exit 1; fi
  grep -q 'Unsupported startup argument' "$root/unsafe-args.log"
+ # Current project name may never reuse the old Compose project identity.
+ if COMPOSE_PROJECT_NAME="$legacy_project" ./scripts/compose-up-pg19.sh -d postgres >"$root/unsafe-project.log" 2>&1; then exit 1; fi
+ grep -q 'distinct Compose project name ending in -pg19' "$root/unsafe-project.log"
+ if ./scripts/compose-up-pg18.sh -d postgres >"$root/retired-helper.log" 2>&1; then exit 1; fi
+ grep -q 'PG18 startup helper is retired' "$root/retired-helper.log"
+ # Omitted/renamed volumes labeled for the current project remain dangerous
+ # on newer Compose down -v. This synthetic inherited label must be refused.
+ inherited="${project}_inherited-fixture"
+ docker volume create --label com.docker.compose.project="$project" --label com.fiverays.pg19-fixture="$project" "$inherited" >/dev/null
+ if ./scripts/compose-up-pg19.sh -d postgres >"$root/unsafe-inherited.log" 2>&1; then exit 1; fi
+ grep -q 'Unexpected volume already owned by the PG19 project' "$root/unsafe-inherited.log"
+ [ "$(docker volume inspect --format '{{index .Labels "com.fiverays.pg19-fixture"}}' "$inherited")" = "$project" ]
+ docker volume rm "$inherited" >/dev/null
  cat > "$root/unsafe.yaml" <<'YAML'
 services:
   postgres:
@@ -136,7 +148,7 @@ services:
 volumes:
   old_alias:
     external: true
-    name: ${project}_postgres18_data
+    name: ${legacy_project}_postgres18_data
 YAML
  if COMPOSE_FILE="$COMPOSE_FILE:$root/unsafe.yaml" ./scripts/compose-up-pg19.sh -d postgres >"$root/unsafe-legacy-alias.log" 2>&1; then exit 1; fi
  grep -q 'Legacy volumes must not be managed' "$root/unsafe-legacy-alias.log"
@@ -178,7 +190,7 @@ YAML
  if [ "$("${C[@]}" ps -q --status running postgres)" ]; then echo 'FAIL postgres started despite denied preflight'; exit 1; fi
  # Guarded fresh startup, real TCP readiness and persistence.
  ./scripts/compose-up-pg19.sh -d --wait postgres
- if [ "$repo" = rimbun ]; then user=postgres; pw=postgres; db=rimbun; else user=traystack; pw=traystack_local; db=traystack; fi
+ user=traystack; pw=traystack_local; db=traystack
  sql(){ "${C[@]}" exec -T -e PGPASSWORD="$pw" postgres psql -h 127.0.0.1 -U "$user" -d "$db" -v ON_ERROR_STOP=1 "$@"; }
  test "$(sql -Atc 'SHOW data_directory')" = /var/lib/postgresql/19/docker
  sql -c 'CREATE TABLE synthetic(v int); INSERT INTO synthetic VALUES (19);'
@@ -193,7 +205,7 @@ YAML
  down_current
  # Blob-only legacy must also refuse. Test full app startup without
  # launching or building the app: wrapper must return before Compose up.
- docker volume create --label com.fiverays.pg19-fixture="$project" "$legacyblob" >/dev/null
+ create_legacy "$legacyblob"
  docker run --rm --network none --mount "type=volume,source=$legacyblob,target=/fixture" --entrypoint sh postgres:19 -ec 'printf blob-synthetic >/fixture/original'
  if ./scripts/compose-up-pg19.sh -d --wait >"$root/blob-only.log" 2>&1; then exit 1; fi
  grep -q 'Legacy data detected' "$root/blob-only.log"
@@ -216,8 +228,8 @@ YAML
  down_current
  # Independently test PG18 database-only and blob-only legacy detection.
  for oldkey in postgres18_data blob_storage_pg18; do
-  old="$project"_$oldkey
-  docker volume create --label com.fiverays.pg19-fixture="$project" "$old" >/dev/null
+  old="${legacy_project}_$oldkey"
+  create_legacy "$old"
   docker run --rm --network none --mount "type=volume,source=$old,target=/fixture" --entrypoint sh postgres:19 -ec 'printf synthetic >/fixture/marker'
   if ./scripts/compose-up-pg19.sh -d --wait postgres >"$root/$oldkey.log" 2>&1; then exit 1; fi
   grep -q 'Legacy data detected' "$root/$oldkey.log"
@@ -225,9 +237,9 @@ YAML
   docker volume rm "$old" >/dev/null
  done
  # Legacy exists, must refuse before creating target.
- docker volume create --label com.fiverays.pg19-fixture="$project" "$legacy" >/dev/null
+ create_legacy "$legacy"
  docker run --rm --network none --mount "type=volume,source=$legacy,target=/fixture" --entrypoint sh postgres:19 -ec 'printf 17 >/fixture/PG_VERSION; printf synthetic >/fixture/marker'
- if [ -n "$legacyblob" ]; then docker volume create --label com.fiverays.pg19-fixture="$project" "$legacyblob" >/dev/null; docker run --rm --network none --mount "type=volume,source=$legacyblob,target=/fixture" --entrypoint sh postgres:19 -ec 'printf blob-synthetic >/fixture/original'; fi
+ if [ -n "$legacyblob" ]; then create_legacy "$legacyblob"; docker run --rm --network none --mount "type=volume,source=$legacyblob,target=/fixture" --entrypoint sh postgres:19 -ec 'printf blob-synthetic >/fixture/original'; fi
  if ./scripts/compose-up-pg19.sh -d --wait postgres >"$root/$project.legacy.log" 2>&1; then echo 'FAIL legacy startup was not refused'; exit 1; fi
  grep -q 'Legacy data detected' "$root/$project.legacy.log"
  # Normal Compose discovery must honor project name from a .env file, not
@@ -236,11 +248,7 @@ YAML
  # Independent random fallback, so ignored discovery can never resolve a
  # user's original project. Stub Docker startup so a negative test truly
  # cannot launch anything, even if the guard regresses.
- if [ "$repo" = traystack ]; then
-  sed "s/^name: traystack$/name: $project-fallback/" "$file" > "$root/discovery/$file"
- else
-  { printf 'name: %s\n' "$project-fallback"; cat "$file"; } > "$root/discovery/$file"
- fi
+ sed "s/^name: traystack-pg19$/name: $legacy_project-fallback-pg19/" "$file" > "$root/discovery/$file"
  cp scripts/compose-up-pg19.sh "$root/discovery/scripts/"
  printf 'COMPOSE_PROJECT_NAME=%s\n' "$project" > "$root/discovery/.env"
  cat > "$root/discovery/bin/docker" <<'SH'
@@ -249,7 +257,7 @@ set -eu
 for arg in "$@"; do
  case "$arg" in up) echo 'Discovery safety stub: startup forbidden' >&2; exit 92;; esac
  case "$arg" in type=volume,source=*)
-  case "$arg" in "type=volume,source=${TEST_DISCOVERY_PROJECT}_"*) ;; *) exit 93;; esac
+  case "$arg" in "type=volume,source=${TEST_DISCOVERY_PROJECT}_"*|"type=volume,source=${TEST_DISCOVERY_LEGACY}_"*) ;; *) exit 93;; esac
  esac
 done
 exec "$TEST_REAL_DOCKER" "$@"
@@ -257,7 +265,8 @@ SH
  chmod +x "$root/discovery/bin/docker"
  TEST_REAL_DOCKER=$(command -v docker)
  TEST_DISCOVERY_PROJECT=$project
- export TEST_REAL_DOCKER TEST_DISCOVERY_PROJECT
+ TEST_DISCOVERY_LEGACY=$legacy_project
+ export TEST_REAL_DOCKER TEST_DISCOVERY_PROJECT TEST_DISCOVERY_LEGACY
  discovery_start(){
   cd "$root/discovery"
   unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_DISABLE_ENV_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
@@ -272,7 +281,6 @@ services:
     environment:
       PGDATA: /var/lib/postgresql/alternate
 YAML
- if [ "$repo" = rimbun ]; then mv "$root/discovery/compose.override.yaml" "$root/discovery/docker-compose.override.yml"; fi
  if (discovery_start) >"$root/discovery.override.log" 2>&1; then exit 1; fi
  grep -q 'Unexpected PGDATA override' "$root/discovery.override.log"
 
@@ -292,11 +300,13 @@ YAML
  PG19_LEGACY_MIGRATION_CONFIRMED=1 ./scripts/compose-up-pg19.sh -d --wait postgres
  test "$(sql -Atc 'TABLE migrated')" = 42
  down_current
- # Old volumes MUST survive normal current project down -v and content remains identical.
+ # Old volumes MUST survive even Compose versions that remove by project label.
+ owned_fixture "$legacy"
+ owned_fixture "$legacyblob"
  test "$(docker run --rm --network none --mount "type=volume,source=$legacy,target=/fixture,readonly" --entrypoint sh postgres:19 -ec 'cat /fixture/PG_VERSION; cat /fixture/marker')" = 17synthetic
  if [ -n "$legacyblob" ]; then test "$(docker run --rm --network none --mount "type=volume,source=$legacyblob,target=/fixture,readonly" --entrypoint sh postgres:19 -ec 'cat /fixture/original')" = blob-synthetic; fi
  cleanup; trap - EXIT
- remaining_volumes=$(docker volume ls -q --filter name="^$project")
+ remaining_volumes=$(docker volume ls -q --filter name="^$legacy_project")
  remaining_containers=$(docker ps -aq --filter label=com.docker.compose.project="$project")
  remaining_networks=$(docker network ls -q --filter label=com.docker.compose.project="$project")
  test -z "$remaining_volumes$remaining_containers$remaining_networks"

@@ -4,22 +4,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(mktemp -d)
-project="pg19-restore-traystack-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+legacy_project="pg19-restore-traystack-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+project="$legacy_project-pg19"
 export COMPOSE_PROJECT_NAME="$project" COMPOSE_FILE="$PWD/compose.yaml" COMPOSE_DISABLE_ENV_FILE=1
 export POSTGRES_USER=traystack POSTGRES_PASSWORD=fixture_only_pg19 POSTGRES_DB=traystack
 export API_PORT=55496 WEB_PORT=55497
 unset PG19_PREFLIGHT_OK PG19_LEGACY_MIGRATION_CONFIRMED COMPOSE_ENV_FILES COMPOSE_PROFILES
-source_db="${project}_postgres18_data"
-source_blob="${project}_blob_storage_pg18"
+source_db="${legacy_project}_postgres18_data"
+source_blob="${legacy_project}_blob_storage_pg18"
 target_db="${project}_postgres19_data"
 target_blob="${project}_blob_storage_pg19"
-source="${project}-pg18-source"
+source="${legacy_project}-pg18-source"
 C=(docker compose --env-file /dev/null -p "$project")
 [[ -z $(docker ps -aq --filter "name=^/${source}$") ]]
 [[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$project") ]]
-[[ -z $(docker volume ls -q --filter "name=^${project}") ]]
+[[ -z $(docker volume ls -q --filter "name=^${legacy_project}") ]]
 [[ -z $(docker network ls -q --filter "label=com.docker.compose.project=$project") ]]
-owned_volume(){ [[ $(docker volume inspect --format '{{index .Labels "com.fiverays.pg19-fixture"}}' "$1") == "$project" ]]; }
+owned_volume(){
+  [[ $(docker volume inspect --format '{{index .Labels "com.fiverays.pg19-fixture"}}' "$1") == "$project" ]] &&
+  [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$1") == "$legacy_project" ]]
+}
 cleanup(){
   # Inventory and labels are required before deleting only test-owned objects.
   local names ids
@@ -28,7 +32,7 @@ cleanup(){
     [[ $(docker inspect --format '{{index .Config.Labels "com.fiverays.pg19-fixture"}}' "$source") == "$project" ]] || return 1
     docker rm -f "$source" >/dev/null || return 1
   fi
-  names=$(docker volume ls -q --filter "name=^${project}") || return 1
+  names=$(docker volume ls -q --filter "name=^${legacy_project}") || return 1
   for v in "$target_db" "$target_blob"; do
     if grep -Fxq "$v" <<<"$names"; then
       [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$v") == "$project" ]] || return 1
@@ -45,7 +49,7 @@ cleanup(){
 }
 trap cleanup EXIT
 for v in "$source_db" "$source_blob"; do
-  docker volume create --label "com.fiverays.pg19-fixture=$project" "$v" >/dev/null
+  docker volume create --label "com.fiverays.pg19-fixture=$project" --label "com.docker.compose.project=$legacy_project" --label "com.docker.compose.volume=${v#${legacy_project}_}" "$v" >/dev/null
 done
 docker run -d --name "$source" --label "com.fiverays.pg19-fixture=$project" --network none \
   -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB \
@@ -116,7 +120,7 @@ source_sql -Atc "SELECT storage_key, size_bytes FROM artifacts ORDER BY storage_
 cmp "$root/source-db.txt" "$root/source-db-after.txt"
 docker stop "$source" >/dev/null
 cleanup; trap - EXIT
-[[ -z $(docker volume ls -q --filter "name=^${project}") ]]
+[[ -z $(docker volume ls -q --filter "name=^${legacy_project}") ]]
 [[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$project") ]]
 [[ -z $(docker network ls -q --filter "label=com.docker.compose.project=$project") ]]
 echo 'PASS TrayStack PG18 -> PG19: logical DB restore, artifact/reference and blob hashes, sequence, legacy denial, durable target, legacy retention after down -v'

@@ -31,8 +31,9 @@ project=$(printf '%s' "$config" | python3 -c '
 import json, sys, re
 c = json.load(sys.stdin)
 p = c["name"]
-if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", p):
-    raise SystemExit("Unexpected Compose project name")
+if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*-pg19", p):
+    raise SystemExit("PostgreSQL 19 requires a distinct Compose project name ending in -pg19")
+legacy_project = p[:-5]
 v = c["volumes"]
 s = c["services"]
 def check_no_shadow(service):
@@ -63,7 +64,7 @@ check_mount("postgres", "postgres19_data", "/var/lib/postgresql")
 if len(s["postgres"].get("volumes", [])) != 1:
     raise SystemExit("Unexpected additional PostgreSQL mount")
 legacy_keys = {"postgres_data", "blob_storage", "postgres18_data", "blob_storage_pg18"}
-legacy_names = {p + "_" + key for key in legacy_keys}
+legacy_names = {project + "_" + key for project in (legacy_project, p) for key in legacy_keys}
 if legacy_keys.intersection(v) or any(x.get("name") in legacy_names for x in v.values()):
     raise SystemExit("Legacy volumes must not be managed by the PG19 project")
 if set(v) != {"postgres19_data", "blob_storage_pg19"}:
@@ -112,15 +113,37 @@ for role in ("api", "worker"):
 print(p)
 ') || die 'Unsupported Compose layout; review custom deployment before startup.'
 unset config
+legacy_project=${project%-pg19}
+# A distinct Compose project label, not just distinct names, is necessary:
+# newer Compose versions may remove omitted volumes by project label on down -v.
+# Refuse any unexpected volume already carrying the new project label.
+project_volumes=$(docker volume ls --filter "label=com.docker.compose.project=$project" --format "{{.Name}}") ||
+  die "Cannot inspect target project volume ownership safely."
+for volume in $project_volumes; do
+  case "$volume" in
+    "${project}_postgres19_data"|"${project}_blob_storage_pg19") ;;
+    *) die "Unexpected volume already owned by the PG19 project; select an unused distinct project name." ;;
+  esac
+done
 # A failed Docker query is not the same as an absent volume.
 volumes=$(docker volume ls --format '{{.Name}}') || die 'Cannot inspect Docker volumes safely.'
 exists() { printf '%s\n' "$volumes" | grep -Fxq -- "$1"; }
+# Even an unlabeled old-name volume in the new namespace is ambiguous.
+for legacy_key in postgres_data blob_storage postgres18_data blob_storage_pg18; do
+  if exists "${project}_${legacy_key}"; then
+    die "Legacy volume exists in the PG19 project namespace; select an unused distinct project name."
+  fi
+done
 local_volume() {
   info=$(docker volume inspect --format '{{.Driver}} {{json .Options}}' "$1") || return 1
   case "$info" in
     'local null'|'local {}') ;;
     *) return 1 ;;
   esac
+}
+target_owned() {
+  owner=$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' "$1") || return 1
+  [ "$owner" = "$project $2" ]
 }
 probe() {
   volume=$1; mode=$2
@@ -153,6 +176,7 @@ probe() {
 target_db_volume="${project}_postgres19_data"
 db_state=absent
 if exists "$target_db_volume"; then
+  target_owned "$target_db_volume" postgres19_data || die "Existing target DB volume does not belong to the PG19 project."
   db_state=$(probe "$target_db_volume" version19) || die 'Could not inspect target database volume.'
   case "$db_state" in
     ready|empty) ;;
@@ -161,6 +185,7 @@ if exists "$target_db_volume"; then
 fi
 target_blob_volume="${project}_blob_storage_pg19"
 if exists "$target_blob_volume"; then
+  target_owned "$target_blob_volume" blob_storage_pg19 || die "Existing target blob volume does not belong to the PG19 project."
   local_volume "$target_blob_volume" || die 'Unsupported existing target blob volume storage.'
 fi
 # Do not create an empty store beside an existing counterpart on full app
@@ -187,11 +212,11 @@ fi
 legacy_populated=0
 legacy_blob_populated=0
 for legacy_key in postgres_data postgres18_data; do
-  state=$(probe "${project}_${legacy_key}" nonempty) || die 'Could not safely inspect legacy database volume.'
+  state=$(probe "${legacy_project}_${legacy_key}" nonempty) || die 'Could not safely inspect legacy database volume.'
   [ "$state" != populated ] || legacy_populated=1
 done
 for legacy_key in blob_storage blob_storage_pg18; do
-  state=$(probe "${project}_${legacy_key}" nonempty) || die 'Could not safely inspect legacy blob volume.'
+  state=$(probe "${legacy_project}_${legacy_key}" nonempty) || die 'Could not safely inspect legacy blob volume.'
   if [ "$state" = populated ]; then
     legacy_populated=1
     legacy_blob_populated=1
