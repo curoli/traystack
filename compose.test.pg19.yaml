@@ -1,0 +1,24 @@
+# Explicit disposable PG19 integration fixture. Never points at the application DB.
+# Run this file separately, not as an override.
+name: traystack-tests-pg19
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: traystack
+      POSTGRES_PASSWORD: traystack_test
+      POSTGRES_DB: traystack_test
+    ports:
+      - '127.0.0.1:55439:5432'
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" &&
+          PGPASSWORD="$${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -Atc "SHOW server_version_num" |
+          grep -Eq '^19[0-9]{4}$$'
+      interval: 2s
+      timeout: 3s
+      retries: 20

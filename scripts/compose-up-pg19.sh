@@ -1,5 +1,5 @@
 #!/bin/sh
-# Default PostgreSQL 18 startup gate. Never manages or writes legacy volumes.
+# Default PostgreSQL 19 startup gate. Never manages or writes legacy volumes.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
@@ -25,7 +25,7 @@ done
 # commands do. Explicit COMPOSE_FILE overrides still undergo layout checks.
 # Resolve the exact project and mounts that Compose itself will use, without
 # printing the environment (which may contain credentials).
-config=$(PG18_PREFLIGHT_OK=0 docker compose --project-directory "$root" config --format json) ||
+config=$(PG19_PREFLIGHT_OK=0 docker compose --project-directory "$root" config --format json) ||
   die 'Could not resolve Compose configuration.'
 project=$(printf '%s' "$config" | python3 -c '
 import json, sys, re
@@ -51,28 +51,39 @@ def check_mount(service, key, dest, readonly=False):
     if bool(matches[0].get("read_only")) != readonly or matches[0].get("volume", {}).get("subpath"):
         raise SystemExit("Unexpected read-only or subpath mount: " + service)
 pg = s["postgres"]
-if pg.get("image") != "postgres:18":
+if pg.get("image") != "postgres:19":
     raise SystemExit("Unexpected PostgreSQL image")
-if pg.get("environment", {}).get("PGDATA") not in (None, "/var/lib/postgresql/18/docker"):
+if pg.get("environment", {}).get("PGDATA") not in (None, "/var/lib/postgresql/19/docker"):
     raise SystemExit("Unexpected PGDATA override")
 if any(pg.get("environment", {}).get(key) for key in ("POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_WALDIR")):
     raise SystemExit("Unexpected PostgreSQL initialization/storage override")
 if pg.get("entrypoint") is not None or pg.get("command") is not None:
     raise SystemExit("Unexpected PostgreSQL startup command override")
-check_mount("postgres", "postgres18_data", "/var/lib/postgresql")
+check_mount("postgres", "postgres19_data", "/var/lib/postgresql")
 if len(s["postgres"].get("volumes", [])) != 1:
     raise SystemExit("Unexpected additional PostgreSQL mount")
-legacy_names = {p + "_postgres_data", p + "_blob_storage"}
-if "postgres_data" in v or "blob_storage" in v or any(x.get("name") in legacy_names for x in v.values()):
-    raise SystemExit("Legacy volumes must not be managed by the PG18 project")
+legacy_keys = {"postgres_data", "blob_storage", "postgres18_data", "blob_storage_pg18"}
+legacy_names = {p + "_" + key for key in legacy_keys}
+if legacy_keys.intersection(v) or any(x.get("name") in legacy_names for x in v.values()):
+    raise SystemExit("Legacy volumes must not be managed by the PG19 project")
+if set(v) != {"postgres19_data", "blob_storage_pg19"}:
+    raise SystemExit("Unexpected additional volume in the PG19 project")
+if pg.get("healthcheck", {}).get("disable") or not pg.get("healthcheck", {}).get("test"):
+    raise SystemExit("PostgreSQL readiness must be checked")
 def require_dependency(service, name, condition):
     dependency = s[service].get("depends_on", {}).get(name, {})
     if dependency.get("condition") != condition or not dependency.get("required", True):
         raise SystemExit("Missing required startup dependency: " + service + " -> " + name)
-require_dependency("postgres", "pg18-preflight", "service_completed_successfully")
-check_mount("api", "blob_storage_pg18", "/data/blobs")
-check_mount("worker", "blob_storage_pg18", "/data/blobs")
-check_mount("storage-preflight", "blob_storage_pg18", "/data/blobs", readonly=True)
+require_dependency("postgres", "pg19-preflight", "service_completed_successfully")
+pre = s["pg19-preflight"]
+if (pre.get("image") != "postgres:19" or not pre.get("read_only") or
+        pre.get("network_mode") != "none" or pre.get("volumes") or
+        pre.get("entrypoint") != ["/bin/sh", "-ec"]):
+    raise SystemExit("Unexpected PG19 startup gate override")
+check_no_shadow("pg19-preflight")
+check_mount("api", "blob_storage_pg19", "/data/blobs")
+check_mount("worker", "blob_storage_pg19", "/data/blobs")
+check_mount("storage-preflight", "blob_storage_pg19", "/data/blobs", readonly=True)
 db = pg.get("environment", {})
 user, password, database = (db.get(k) for k in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"))
 expected = "postgresql+psycopg://" + user + ":" + password + "@postgres:5432/" + database
@@ -91,6 +102,8 @@ for role in ("api", "worker", "migrate", "storage-preflight"):
     if len(svc.get("volumes", [])) != (0 if role == "migrate" else 1):
         raise SystemExit("Unexpected additional application mount: " + role)
 require_dependency("storage-preflight", "postgres", "service_healthy")
+if not s["storage-preflight"].get("read_only"):
+    raise SystemExit("Storage preflight must be read-only")
 if s["storage-preflight"].get("command") != ["python", "-m", "traystack.check_blob_store"] or s["storage-preflight"].get("entrypoint") is not None:
     raise SystemExit("Unexpected storage-preflight command")
 require_dependency("migrate", "storage-preflight", "service_completed_successfully")
@@ -118,11 +131,14 @@ probe() {
   docker run --rm --network none --read-only --security-opt no-new-privileges \
     --cap-drop ALL --cap-add DAC_OVERRIDE \
     --mount "type=volume,source=$volume,target=/probe,readonly,volume-nocopy" \
-    --entrypoint /bin/sh postgres:18 -ec '
-      if [ "$1" = version18 ]; then
-        if [ -r /probe/18/docker/PG_VERSION ] &&
-           [ "$(cat /probe/18/docker/PG_VERSION)" = 18 ]; then
+    --entrypoint /bin/sh postgres:19 -ec '
+      if [ "$1" = version19 ]; then
+        entry=$(find /probe -mindepth 1 -maxdepth 1 -print -quit)
+        if [ -r /probe/19/docker/PG_VERSION ] &&
+           [ "$(cat /probe/19/docker/PG_VERSION)" = 19 ]; then
           printf "%s\n" ready
+        elif [ -z "$entry" ]; then
+          printf "%s\n" empty
         else
           printf "%s\n" not-ready
         fi
@@ -134,11 +150,16 @@ probe() {
       fi
     ' sh "$mode"
 }
-target_db_volume="${project}_postgres18_data"
+target_db_volume="${project}_postgres19_data"
+db_state=absent
 if exists "$target_db_volume"; then
-  local_volume "$target_db_volume" || die 'Unsupported existing target database volume storage.'
+  db_state=$(probe "$target_db_volume" version19) || die 'Could not inspect target database volume.'
+  case "$db_state" in
+    ready|empty) ;;
+    *) die 'Existing target database volume does not contain a PostgreSQL 19 cluster.' ;;
+  esac
 fi
-target_blob_volume="${project}_blob_storage_pg18"
+target_blob_volume="${project}_blob_storage_pg19"
 if exists "$target_blob_volume"; then
   local_volume "$target_blob_volume" || die 'Unsupported existing target blob volume storage.'
 fi
@@ -158,22 +179,33 @@ fi
 if exists "$target_blob_volume"; then
   blob_state=$(probe "$target_blob_volume" nonempty) || die 'Could not inspect target blob volume.'
   if [ "$blob_state" = populated ]; then
-    db_state=$(probe "$target_db_volume" version18) || die 'Could not inspect target database volume.'
-    [ "$db_state" = ready ] || die 'Populated target blob volume requires an initialized PG18 database.'
+    [ "$db_state" = ready ] || die 'Populated target blob volume requires an initialized PG19 database.'
   fi
 fi
-legacy_db=$(probe "${project}_postgres_data" nonempty) || die 'Could not safely inspect legacy database volume.'
-legacy_blob=$(probe "${project}_blob_storage" nonempty) || die 'Could not safely inspect legacy blob volume.'
-if [ "$legacy_db" = populated ] || [ "$legacy_blob" = populated ]; then
-  [ "${PG18_LEGACY_MIGRATION_CONFIRMED:-0}" = 1 ] ||
-    die 'Legacy data detected. PostgreSQL 18 start refused. See docs/postgres18-upgrade.md; preserve the old volumes and restore/verify the new target first.'
-  target=$(probe "${project}_postgres18_data" version18) || die 'Could not verify PG18 target volume.'
-  [ "$target" = ready ] || die 'Migration confirmation requires an already initialized PG18 target. See the migration runbook.'
-  if [ "$legacy_blob" = populated ]; then
-    target_blob=$(probe "${project}_blob_storage_pg18" nonempty) || die 'Could not verify target blob volume.'
+# Independently inspect both historical stores. A populated database or blob
+# volume from either major must not silently disappear on a new installation.
+legacy_populated=0
+legacy_blob_populated=0
+for legacy_key in postgres_data postgres18_data; do
+  state=$(probe "${project}_${legacy_key}" nonempty) || die 'Could not safely inspect legacy database volume.'
+  [ "$state" != populated ] || legacy_populated=1
+done
+for legacy_key in blob_storage blob_storage_pg18; do
+  state=$(probe "${project}_${legacy_key}" nonempty) || die 'Could not safely inspect legacy blob volume.'
+  if [ "$state" = populated ]; then
+    legacy_populated=1
+    legacy_blob_populated=1
+  fi
+done
+if [ "$legacy_populated" = 1 ]; then
+  [ "${PG19_LEGACY_MIGRATION_CONFIRMED:-0}" = 1 ] ||
+    die 'Legacy data detected (PG17 or PG18). PostgreSQL 19 start refused. See docs/postgres19-upgrade.md; preserve the old volumes and restore/verify the new target first.'
+  [ "$db_state" = ready ] || die 'Migration confirmation requires an already initialized PG19 target. See the migration runbook.'
+  if [ "$legacy_blob_populated" = 1 ]; then
+    target_blob=$(probe "$target_blob_volume" nonempty) || die 'Could not verify target blob volume.'
     [ "$target_blob" = populated ] || die 'Migration confirmation requires a restored blob volume when the legacy blob volume is populated.'
   fi
 fi
 # Internal startup marker, intentionally not a persistent setting or security
 # boundary. The explicit migration confirmation must be supplied by the operator.
-exec env PG18_PREFLIGHT_OK=1 docker compose --project-directory "$root" up "$@"
+exec env PG19_PREFLIGHT_OK=1 docker compose --project-directory "$root" up "$@"

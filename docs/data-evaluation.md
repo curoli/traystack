@@ -62,7 +62,7 @@ processing queue, canonical text publication and original-byte downloads.
 
 ## Controlled local import
 
-After `./scripts/compose-up-pg18.sh --build`, from the repository root:
+After `./scripts/compose-up-pg19.sh --build`, from the repository root:
 
 ```sh
 # Inspect the first 20 selected files without changing the app.
