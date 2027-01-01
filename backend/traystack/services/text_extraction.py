@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from importlib.metadata import version
 from pathlib import Path
@@ -209,6 +210,34 @@ def paddle_page(image: Image.Image, page_number: int, parameters: dict[str, Any]
     return ExtractedPage(page_number, "", "ocr", status="unavailable", quality_warnings=[reason])
 
 
+def embedded_pdf_content(page: pymupdf.Page) -> tuple[str, list[dict[str, Any]]]:
+    # PyMuPDF 2.x's sorted *text* extractor deliberately excludes diagonal lines,
+    # skips small spans, and removes page rotation. Sorting complete text blocks
+    # instead retains their line order and leaves the original rendering intact.
+    textpage = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
+    blocks = page.get_text("blocks", textpage=textpage, sort=True)
+    text_blocks = [block for block in blocks if block[6] == 0]
+    embedded = "\n".join(block[4].rstrip("\n") for block in text_blocks)
+    raw_text = page.get_text("text", textpage=textpage)
+    # The unsorted extraction is the conservative completeness reference. Do
+    # not let a layout heuristic silently drop or duplicate searchable tokens.
+    if Counter(embedded.split()) != Counter(raw_text.split()):
+        embedded = raw_text
+        words = page.get_text("words", textpage=textpage)
+    else:
+        block_order = {block[5]: index for index, block in enumerate(text_blocks)}
+        words = sorted(
+            page.get_text("words", textpage=textpage),
+            key=lambda word: (block_order.get(word[5], len(block_order)), word[6], word[7]),
+        )
+    # PyMuPDF returns unrotated coordinates; our dimensions describe the rendered
+    # page. Rotate each genuine word rectangle into that same coordinate space.
+    return embedded, [
+        {"bbox": list(pymupdf.Rect(word[:4]) * page.rotation_matrix), "text": word[4]}
+        for word in words
+    ]
+
+
 def extract_source(path: Path, mime_type: str, parameters: dict[str, Any]) -> Extraction:
     versions = {
         "pymupdf": pymupdf.VersionBind,
@@ -248,11 +277,10 @@ def extract_source(path: Path, mime_type: str, parameters: dict[str, Any]) -> Ex
             for index in range(document.page_count):
                 try:
                     source_page = document[index]
-                    embedded = source_page.get_text("text", sort=True)
+                    embedded, words = embedded_pdf_content(source_page)
                     # Displayed raster content may contain contract text beside a header.
                     # Include inline images, which get_images() does not enumerate.
                     if len(embedded.strip()) >= 20 and not source_page.get_image_info():
-                        words = source_page.get_text("words", sort=True)
                         page = ExtractedPage(
                             index + 1,
                             embedded,
@@ -261,9 +289,7 @@ def extract_source(path: Path, mime_type: str, parameters: dict[str, Any]) -> Ex
                                 "coordinate_space": "pdf_points",
                                 "width": source_page.rect.width,
                                 "height": source_page.rect.height,
-                                "words": [
-                                    {"bbox": list(word[:4]), "text": word[4]} for word in words
-                                ],
+                                "words": words,
                             },
                         )
                     else:
