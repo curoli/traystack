@@ -2,6 +2,7 @@
 
 import hashlib
 from collections import Counter
+from io import BytesIO
 
 import pymupdf
 import pytest
@@ -122,3 +123,46 @@ def test_diagonal_clause_is_searchable_and_original_preview_remains_intact(clien
         pixmap = pdf[0].get_pixmap(alpha=False)
         assert (pixmap.width, pixmap.height) == (595, 842)
         assert min(pixmap.samples) < 128
+
+
+def test_ocr_pages_skip_unused_embedded_word_boxes(tmp_path, monkeypatch):
+    path = tmp_path / "ocr-pages.pdf"
+    image = BytesIO()
+    Image.new("RGB", (40, 40), "lightblue").save(image, format="PNG")
+    with pymupdf.open() as document:
+        page = document.new_page(width=400, height=300)
+        page.insert_text((30, 30), HORIZONTAL, fontsize=12)
+        page.insert_image(pymupdf.Rect(30, 70, 70, 110), stream=image.getvalue())
+        page = document.new_page(width=400, height=300)
+        page.insert_text((30, 30), "Short", fontsize=12)
+        document.save(path)
+
+    from traystack.services import text_extraction
+
+    original_content = text_extraction.embedded_pdf_content
+    original_get_text = pymupdf.Page.get_text
+    visited = []
+
+    def inspect_content(page):
+        visited.append(page.number)
+        return original_content(page)
+
+    def require_no_word_boxes(page, option="text", *args, **kwargs):
+        assert option != "words"
+        return original_get_text(page, option, *args, **kwargs)
+
+    monkeypatch.setattr(text_extraction, "embedded_pdf_content", inspect_content)
+    monkeypatch.setattr(pymupdf.Page, "get_text", require_no_word_boxes)
+    result = extract_source(
+        path,
+        "application/pdf",
+        dict(
+            ocr_backend="tesseract", max_pages=5, requires_manual_review=False,
+            ocr_dpi=144, max_pixels=1_000_000, ocr_languages="eng",
+            ocr_timeout_seconds=20, ocr_min_mean_confidence=0,
+        ),
+    )
+    assert visited == [1]  # Image page never enters the embedded-text path.
+    assert [page.extraction_method for page in result.pages] == ["ocr", "ocr"]
+    assert "ordinary horizontal contract clause" in result.pages[0].normalized_text
+    assert "short" in result.pages[1].normalized_text

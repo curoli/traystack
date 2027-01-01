@@ -221,8 +221,13 @@ def embedded_pdf_content(page: pymupdf.Page) -> tuple[str, list[dict[str, Any]]]
     raw_text = page.get_text("text", textpage=textpage)
     # The unsorted extraction is the conservative completeness reference. Do
     # not let a layout heuristic silently drop or duplicate searchable tokens.
-    if Counter(embedded.split()) != Counter(raw_text.split()):
+    use_raw_order = Counter(embedded.split()) != Counter(raw_text.split())
+    if use_raw_order:
         embedded = raw_text
+    # Short embedded text is not retained: the extraction caller will OCR it.
+    if len(embedded.strip()) < 20:
+        return embedded, []
+    if use_raw_order:
         words = page.get_text("words", textpage=textpage)
     else:
         block_order = {block[5]: index for index, block in enumerate(text_blocks)}
@@ -277,10 +282,13 @@ def extract_source(path: Path, mime_type: str, parameters: dict[str, Any]) -> Ex
             for index in range(document.page_count):
                 try:
                     source_page = document[index]
-                    embedded, words = embedded_pdf_content(source_page)
                     # Displayed raster content may contain contract text beside a header.
                     # Include inline images, which get_images() does not enumerate.
-                    if len(embedded.strip()) >= 20 and not source_page.get_image_info():
+                    # Skip embedded-text extraction entirely when OCR is required.
+                    embedded, words = "", []
+                    if not source_page.get_image_info():
+                        embedded, words = embedded_pdf_content(source_page)
+                    if len(embedded.strip()) >= 20:
                         page = ExtractedPage(
                             index + 1,
                             embedded,
