@@ -133,7 +133,7 @@ starlette==1.11.2
     # via fastapi
 swagger-ui-py==25.7.1
     # via traystack (backend/pyproject.toml)
-tokenizers==0.23.3
+tokenizers==1.0.1
     # via traystack (backend/pyproject.toml)
 tqdm==4.70.2
     # via
