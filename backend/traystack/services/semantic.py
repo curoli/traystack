@@ -53,9 +53,14 @@ class SemanticEngine:
         self.session = ort.InferenceSession(
             str(model_path / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )
-        self.tokenizer = Tokenizer.from_file(str(model_path / "tokenizer.json"))
-        self.tokenizer.no_truncation()
-        self.tokenizer.no_padding()
+        # The pinned artifact includes default truncation and padding. Detect
+        # oversized inputs before manually padding ONNX batches; never silently
+        # truncate or introduce extra tokens into the budget. Compile only after
+        # clearing both defaults because the v1 runtime is immutable.
+        tokenizer = Tokenizer.from_file(str(model_path / "tokenizer.json"))
+        tokenizer.truncation = None
+        tokenizer.padding = None
+        self.tokenizer = tokenizer.compile()
         # The runtime versions participate in identity and prevent cross-version cache reuse.
         self.identity = (
             f"{MODEL_ID}|{PIPELINE_VERSION}|ort={version('onnxruntime')}"

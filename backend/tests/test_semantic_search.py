@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import socket
 from pathlib import Path
@@ -6,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from test_search import indexed
+from tokenizers import CompiledTokenizer
 
 from traystack.api import search as search_api
 from traystack.services.semantic import (
@@ -152,7 +155,12 @@ def test_real_model_offline_cache_and_no_silent_truncation(real_engine, monkeypa
     assert np.allclose(real_engine.compare(query, passages), scores)
     with pytest.raises(SemanticInputTooLong, match="No text was truncated"):
         real_engine.compare("word " * 200, [query])
-    assert real_engine.tokenizer.truncation is None
+    assert isinstance(real_engine.tokenizer, CompiledTokenizer)
+    short = real_engine.tokenizer.encode("word")
+    long = real_engine.tokenizer.encode("word " * 200)
+    assert len(short.ids) < 128 < len(long.ids)
+    assert short.attention_mask == [1] * len(short.ids)
+    assert long.attention_mask == [1] * len(long.ids)
 
     def inference_failure(*args):
         raise RuntimeError("Simulated local runtime failure")
@@ -221,3 +229,91 @@ def test_complete_warm_cache_avoids_directory_scan_but_misses_still_enforce_quot
     assert scans == []
     real_engine.compare(query, ["A new uncached delivery clause."])
     assert scans == ["*.json"]
+
+
+def test_pinned_model_multilingual_tokenization_parity(real_engine):
+    # Reference inputs captured with Tokenizers 0.23.3 against the same pinned
+    # tokenizer artifact. Preserve the actual ONNX model inputs after migration.
+    fixtures = [
+        (
+            "The receiving party shall not disclose confidential information.",
+            [0, 581, 217063, 19085, 35299, 959, 2837, 155648, 174916, 4677, 5, 2],
+        ),
+        (
+            "Kündigung erfolgt spätestens am 31. Dezember. Straße, Größe, Maß.",
+            [0, 194871, 62857, 206505, 444, 15554, 51681, 5, 90515, 4, 66461, 4, 94259, 5, 2],
+        ),
+        (
+            "本契約の価格は500ユーロです。",
+            [0, 19071, 38878, 154, 33570, 342, 4283, 185655, 11119, 1453, 30, 2],
+        ),
+        ("سعر العقد ٥٠٠ يورو.", [0, 87975, 198428, 6, 67347, 172301, 208536, 5, 2]),
+    ]
+    for text, expected_ids in fixtures:
+        encoding = real_engine.tokenizer.encode(text)
+        assert encoding.ids == expected_ids
+        assert encoding.type_ids == [0] * len(expected_ids)
+        assert encoding.attention_mask == [1] * len(expected_ids)
+
+
+def test_previous_tokenizers_cache_remains_isolated(real_engine):
+    # Model and score stay pinned; the tokenizer version alone separates cache namespaces.
+    previous_identity = real_engine.identity.rsplit("|tok=", 1)[0] + "|tok=0.23.3"
+    previous = (
+        real_engine.cache_path.parent / hashlib.sha256(previous_identity.encode()).hexdigest()
+    )
+    previous.mkdir()
+    query = "The seller must deliver the goods."
+    document = "The seller must not deliver the goods."
+    old_vector_file = previous / (hashlib.sha256(query.encode()).hexdigest() + ".json")
+    old_vector = [1.0] + [0.0] * 383
+    old_vector_file.write_text(json.dumps(old_vector))
+    assert real_engine.cache_path != previous
+    assert real_engine._read(query) is None
+    scores = real_engine.compare(query, [document])
+    assert np.allclose(real_engine.compare(query, [document]), scores)
+    assert real_engine._read(query) is not None
+    assert json.loads(old_vector_file.read_text()) == old_vector
+    assert not np.allclose(real_engine._read(query), old_vector)
+
+
+@pytest.mark.integration
+def test_real_semantic_saved_run_paging_preserves_provenance(client, real_engine, monkeypatch):
+    from traystack.api import search_runs as runs_api
+
+    indexed(client, "First", ["target phrase. target phrase applies."])
+    indexed(client, "Second", ["target phrase."])
+    monkeypatch.setattr(runs_api, "get_engine", lambda *args: real_engine)
+    # The first response shows only one document and occurrence. Its saved
+    # snapshot must retain every score without touching either model or cache.
+    response = client.post(
+        "/api/search-runs",
+        json={
+            "search": {
+                "query": "target phrase",
+                "minimum_score": 100,
+                "minimum_semantic_score": 0,
+                "limit": 1,
+                "occurrence_limit": 1,
+            }
+        },
+    )
+    assert response.status_code == 201, response.text
+    first = response.json()
+    assert first["summary"]["occurrences_total"] == 3
+    assert first["semantic"]["pipeline"] == real_engine.identity
+    identity = first["run_id"]
+    monkeypatch.setattr(runs_api, "get_engine", lambda *args: pytest.fail("Model was reloaded"))
+    monkeypatch.setattr(real_engine, "compare", lambda *args: pytest.fail("Scores were recomputed"))
+    second_response = client.get(f"/api/search-runs/{identity}", params={"offset": 1, "limit": 1})
+    assert second_response.status_code == 200, second_response.text
+    second = second_response.json()
+    assert second["summary"] == first["summary"]
+    assert second["semantic"] == first["semantic"]
+    assert (
+        second["results"][0]["document"]["document_id"]
+        != first["results"][0]["document"]["document_id"]
+    )
+    workspace = client.get(f"/api/search-runs/{identity}/workspace").json()
+    assert workspace["semantic"] == first["semantic"]
+    assert sum(len(group["occurrences"]) for group in workspace["results"]) == 3
