@@ -56,10 +56,18 @@ embedded characters and no raster images use text extraction. Pages containing
 images or too little text are rendered completely and OCR'd. This avoids a text
 header concealing an unread scan, conservatively including digital pages with logos.
 
+PyMuPDF 2.x's visually sorted text can omit diagonal lines and small spans.
+Embedded extraction instead sorts complete text blocks, retaining native line order
+within each block. If the result loses or duplicates tokens compared with unsorted
+text, extraction falls back to the latter. Reading order remains a heuristic;
+reprocessing may change whitespace/order in newly generated text, not the original
+PDF or previously stored extraction artifacts.
+
 Tesseract returns words, boxes and actual word-confidence values. PDF coordinates
-are points in x0/y0/x1/y1; OCR boxes use oriented/rendered-image pixels and
-left/top/width/height. Images are limited to 25 million pixels; default PDF rendering
-is 200 dpi. Timeouts/empty OCR are page problems, not missing-clause evidence.
+are x0/y0/x1/y1 points in the rendered page's orientation; OCR boxes use
+oriented/rendered-image pixels and left/top/width/height. Images are limited to 25
+million pixels; default PDF rendering is 200 dpi. Timeouts/empty OCR are page
+problems, not missing-clause evidence.
 
 Each run creates immutable `structured_json` and `extracted_markdown` artifacts.
 JSON includes pages, text, methods, quality, coordinates, parameters and engine
