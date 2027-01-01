@@ -118,7 +118,7 @@ pydantic-settings==2.16.4
     # via traystack (backend/pyproject.toml)
 pygments==2.21.1
     # via pytest
-pymupdf==1.28.2
+pymupdf==2.3
     # via traystack (backend/pyproject.toml)
 pytesseract==0.3.13
     # via traystack (backend/pyproject.toml)
